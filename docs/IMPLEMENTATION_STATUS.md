@@ -1,13 +1,15 @@
 # 实现状态与实际检查
 
-更新：2026-12-21。源码版本为 1.0.44+45，Flutter 3.47.7 / Dart 3.13.5，SDK 使用 D:/dev/flutter；schema v4。最新完整双端包为 1.0.39+40；本轮 Windows 1.0.44+45 release 已构建并同步至固定使用目录，沿用上轮记录未触发 Android 依赖下载／打包，现有最新 Android 包仍为 1.0.39+40。没有改动既有数据、应用身份或数据位置；没有重新执行 flutter create，也没有修改 D:/Projects/AnimeTrack。以下区分本轮源码、最新完整双端包及历史阶段的实际结果。
+更新：2026-12-21。源码版本为 1.0.44+45，Flutter 3.47.7 / Dart 3.13.5，SDK 使用 D:/dev/flutter；schema v4。最新完整双端包为 1.0.44+45（Windows release 与 Android release 均已构建并核验，Windows 同步至固定使用目录）。没有改动既有数据、应用身份或数据位置；没有重新执行 flutter create，也没有修改 D:/Projects/AnimeTrack。以下区分本轮源码、最新完整双端包及历史阶段的实际结果。
 
-## 本次 1.0.44+45 动漫录入接入 Bangumi 标签与声优
+## 本次 1.0.44+45 动漫录入接入 Bangumi 标签与声优（最新完整双端包）
 
 - [quick_record_models.dart](file:///d:/Projects/AnimeLog/lib/core/domain/quick_record_models.dart) 的 `AnimeMetadata` 增加可选 `tags`（默认空列表），不改动 SQLite schema 与 JSON 备份格式。
 - [bangumi_source.dart](file:///d:/Projects/AnimeLog/lib/data/remote/bangumi_source.dart) 在读取动漫详情时按热度提取最多 12 个 Bangumi 标签，并并行请求 `/v0/subjects/{id}/characters`（6 秒独立子超时、失败不阻塞主详情）提取最多 10 位声优；[intake_controller.dart](file:///d:/Projects/AnimeLog/lib/features/intake/intake_controller.dart) 将提取到的标签与声优自动预填到录入编辑页，资料补全服务同时复用提取到的声优字段。
 - 3 个修改 Dart 文件已格式化；`flutter analyze --no-pub` 输出 `No issues found!`。未运行自动化测试、启动应用、操作界面或真实接口联调。
-- Windows release 构建成功，独立输出 `build/package/1.0.44/windows` 共 24 个文件；ZIP 为 14.73 MiB，SHA-256 为 `49032A8C49F0740781DC1E9130182F35791DA046FE446F55E47680A430D57649`，exe 文件／产品版本为 1.0.44+45。固定使用目录 `build/windows/x64/runner/Release` 已正常关闭旧版并更新，24 个文件逐项哈希一致，校验值已追加到 `dist/SHA256SUMS.txt`。未构建 Android 1.0.44 APK。
+- Windows release 构建成功，独立输出 `build/package/1.0.44/windows` 共 24 个文件；ZIP 为 14.73 MiB，SHA-256 为 `49032A8C49F0740781DC1E9130182F35791DA046FE446F55E47680A430D57649`，exe 文件／产品版本为 1.0.44+45。固定使用目录 `build/windows/x64/runner/Release` 已正常关闭旧版并更新，24 个文件逐项哈希一致。
+- Android release 离线构建成功（Gradle 258 个任务：42 个执行、216 个复用，耗时 1 分 5 秒）。APK 为 64.74 MiB，包名 `app.animelog.offline`、versionName 1.0.44、versionCode 45、`MainActivity`、arm64-v8a／armeabi-v7a／x86_64 ABI、不可调试状态与无 debug kernel 均已核验；旧签名证书 SHA-256 仍为 `d3d4d96f6a1a67037e7f50f6af3a1e883ce6d6cd606d91340b41e261117118f0`。交付副本 `dist/AnimeLog-1.0.44-android.apk` 与构建输出哈希一致，SHA-256 为 `92FC6C41C085169CF0392EE2544388A07AAF6E0DD354EAC63643642833BFED8E`。
+- 两端包校验值已追加到 `dist/SHA256SUMS.txt`，旧包保留。未验证真机安装或覆盖升级。
 
 ## 此前 1.0.43+44 Bangumi 搜索旧版接口自动回退
 

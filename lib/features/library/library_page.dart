@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../application/manual_library.dart';
@@ -5,6 +7,7 @@ import '../../application/backup_service.dart';
 import '../../application/manga_intake.dart';
 import '../../core/anime_log_core.dart';
 import '../../core/api/library_repository.dart';
+import '../../core/api/library_insights.dart';
 import '../../core/api/manga_repository.dart';
 import '../../core/domain/library_statistics.dart';
 import '../detail/detail_page.dart';
@@ -12,6 +15,7 @@ import '../intake/editor_controller.dart';
 import '../intake/editor_page.dart';
 import 'library_controller.dart';
 import '../../application/ai_intake.dart';
+import '../../application/bangumi_settings.dart';
 import '../../core/api/ai_intake.dart';
 import '../intake/intake_controller.dart';
 import '../intake/intake_page.dart';
@@ -37,6 +41,7 @@ class LibraryPage extends StatefulWidget {
   final MetadataCompletionService? metadataCompletion;
   final MangaRepository? mangaRepository;
   final MangaIntake? mangaIntake;
+  final BangumiSettings? bangumiSettings;
   const LibraryPage({
     super.key,
     required this.useCases,
@@ -47,6 +52,7 @@ class LibraryPage extends StatefulWidget {
     this.metadataCompletion,
     this.mangaRepository,
     this.mangaIntake,
+    this.bangumiSettings,
   });
   @override
   State<LibraryPage> createState() => _LibraryPageState();
@@ -54,6 +60,10 @@ class LibraryPage extends StatefulWidget {
 
 class _LibraryPageState extends State<LibraryPage> {
   late final c = LibraryController(widget.useCases.records);
+  StreamSubscription<List<WatchHistoryRecord>>? historySubscription;
+  List<WatchHistoryRecord> history = [];
+  bool historyLoading = true;
+  Object? historyError;
   int destination = 0;
   final navigationHistory = <int>[];
   bool opening = false;
@@ -62,8 +72,64 @@ class _LibraryPageState extends State<LibraryPage> {
   final libraryScroll = ScrollController();
   static const destinations = ['总览', '动漫库', '漫画库', '时间轴', '数据管理', '设置'];
   static const mobilePrimaryDestinations = [0, 1, 3];
+
+  @override
+  void initState() {
+    super.initState();
+    _listenHistory();
+  }
+
+  void _listenHistory() {
+    final repository = widget.useCases.records;
+    if (repository is! LibraryInsightsRepository) {
+      historyLoading = false;
+      historyError = '当前数据源未提供全部观看历史';
+      return;
+    }
+    _subscribeHistory(repository as LibraryInsightsRepository);
+  }
+
+  void _subscribeHistory(LibraryInsightsRepository repository) {
+    historySubscription = repository.watchAllHistory().listen(
+      (value) {
+        if (!mounted) return;
+        setState(() {
+          history = value;
+          historyLoading = false;
+          historyError = null;
+        });
+      },
+      onError: (Object error) {
+        if (!mounted) return;
+        setState(() {
+          historyLoading = false;
+          historyError = error;
+        });
+      },
+    );
+  }
+
+  Future<void> _retryHistory() async {
+    if (historyLoading) return;
+    final repository = widget.useCases.records;
+    if (repository is! LibraryInsightsRepository) {
+      setState(() {
+        historyLoading = false;
+        historyError = '当前数据源未提供全部观看历史';
+      });
+      return;
+    }
+    setState(() {
+      historyLoading = true;
+      historyError = null;
+    });
+    await historySubscription?.cancel();
+    if (mounted) _subscribeHistory(repository as LibraryInsightsRepository);
+  }
+
   @override
   void dispose() {
+    historySubscription?.cancel();
     search.dispose();
     libraryScroll.dispose();
     c.dispose();
@@ -218,6 +284,10 @@ class _LibraryPageState extends State<LibraryPage> {
                       children: [
                         OverviewPage(
                           records: c.records,
+                          history: history,
+                          historyLoading: historyLoading,
+                          historyError: historyError,
+                          onRetryHistory: _retryHistory,
                           repository: c.repository,
                           covers: widget.covers,
                           loading: c.loading,
@@ -242,6 +312,10 @@ class _LibraryPageState extends State<LibraryPage> {
                               ),
                         TimelinePage(
                           records: c.records,
+                          history: history,
+                          historyLoading: historyLoading,
+                          historyError: historyError,
+                          onRetryHistory: _retryHistory,
                           repository: c.repository,
                           covers: widget.covers,
                           loading: c.loading,
@@ -251,6 +325,14 @@ class _LibraryPageState extends State<LibraryPage> {
                         ),
                         DataManagementPage(
                           useCases: widget.useCases,
+                          records: c.records,
+                          recordsLoading: c.loading,
+                          recordsError: c.error,
+                          onRetryRecords: c.retry,
+                          history: history,
+                          historyLoading: historyLoading,
+                          historyError: historyError,
+                          onRetryHistory: _retryHistory,
                           onLibrary: () => _navigateTo(1),
                           covers: widget.covers,
                           metadataCompletion: widget.metadataCompletion,
@@ -259,6 +341,7 @@ class _LibraryPageState extends State<LibraryPage> {
                           animeCount: c.records.length,
                           ai: widget.aiIntake?.settings,
                           backups: widget.backups,
+                          bangumi: widget.bangumiSettings,
                         ),
                       ],
                     ),
@@ -566,8 +649,7 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  Widget _librarySidebar() {
-    final stats = LibraryStatistics(c.records);
+  Widget _librarySidebar(LibraryStatistics stats) {
     final knownHours = (stats.knownMinutes / 60).toStringAsFixed(1);
     return CollectionSidebar(
       key: const Key('anime-library-sidebar'),
@@ -623,6 +705,7 @@ class _LibraryPageState extends State<LibraryPage> {
           size.maxWidth >= 1180 &&
           MediaQuery.textScalerOf(context).scale(1) <= 1.4;
       final inset = narrow ? 20.0 : 32.0;
+      final stats = LibraryStatistics(c.records);
       final visible = c.visible;
       final pageRecords = visible
           .skip(c.page * collectionPageSize)
@@ -694,7 +777,7 @@ class _LibraryPageState extends State<LibraryPage> {
                             ChoiceChip(
                               mouseCursor: WidgetStateMouseCursor.clickable,
                               label: Text(
-                                '${statusLabel(status)} ${c.records.where((a) => a.status == status).length}',
+                                '${statusLabel(status)} ${stats.countStatus(status)}',
                               ),
                               selected: c.filter == status,
                               onSelected: (_) => c.selectStatus(status),
@@ -895,7 +978,7 @@ class _LibraryPageState extends State<LibraryPage> {
               width: 340,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(0, 28, 32, 24),
-                child: _librarySidebar(),
+                child: _librarySidebar(stats),
               ),
             ),
           ],

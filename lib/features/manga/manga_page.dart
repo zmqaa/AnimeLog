@@ -35,6 +35,7 @@ class MangaPage extends StatefulWidget {
 class _MangaPageState extends State<MangaPage> {
   StreamSubscription<List<MangaRecord>>? subscription;
   List<MangaRecord> records = [];
+  List<MangaRecord>? _visibleCache;
   String query = '';
   MangaReadingStatus? filter;
   String? tagFilter;
@@ -57,6 +58,7 @@ class _MangaPageState extends State<MangaPage> {
         if (!mounted) return;
         setState(() {
           records = value;
+          _visibleCache = null;
           page = boundedPage(page, visible.length, collectionPageSize);
           loading = false;
           error = null;
@@ -100,6 +102,9 @@ class _MangaPageState extends State<MangaPage> {
   }
 
   List<MangaRecord> get visible {
+    final cached = _visibleCache;
+    if (cached != null) return cached;
+
     final needle = query.trim().toLowerCase();
     final result = records
         .where(
@@ -117,7 +122,7 @@ class _MangaPageState extends State<MangaPage> {
       final order = b.updatedAt.compareTo(a.updatedAt);
       return order == 0 ? a.title.compareTo(b.title) : order;
     });
-    return result;
+    return _visibleCache = result;
   }
 
   Future<void> _edit([MangaRecord? record]) async {
@@ -187,24 +192,17 @@ class _MangaPageState extends State<MangaPage> {
   void _selectTag(String? value) {
     setState(() {
       tagFilter = value;
+      _visibleCache = null;
       page = 0;
     });
   }
 
-  Widget _librarySidebar() {
-    int count(MangaReadingStatus status) =>
-        records.where((manga) => manga.status == status).length;
-    final withProgress = records
-        .where(
-          (manga) =>
-              manga.currentVolume != null || manga.currentChapter != null,
-        )
-        .length;
-    final ongoing = records
-        .where(
-          (manga) => manga.publicationStatus == MangaPublicationStatus.ongoing,
-        )
-        .length;
+  Widget _librarySidebar({
+    required Map<MangaReadingStatus, int> statusCounts,
+    required int withProgress,
+    required int ongoing,
+  }) {
+    int count(MangaReadingStatus status) => statusCounts[status] ?? 0;
     return CollectionSidebar(
       key: const Key('manga-library-sidebar'),
       primaryStats: [
@@ -248,6 +246,20 @@ class _MangaPageState extends State<MangaPage> {
         final showSidebar =
             size.maxWidth >= 1180 &&
             MediaQuery.textScalerOf(context).scale(1) <= 1.4;
+        final statusCounts = {
+          for (final status in MangaReadingStatus.values) status: 0,
+        };
+        var withProgress = 0;
+        var ongoing = 0;
+        for (final manga in records) {
+          statusCounts[manga.status] = statusCounts[manga.status]! + 1;
+          if (manga.currentVolume != null || manga.currentChapter != null) {
+            withProgress++;
+          }
+          if (manga.publicationStatus == MangaPublicationStatus.ongoing) {
+            ongoing++;
+          }
+        }
         final results = visible;
         final pageRecords = results
             .skip(page * collectionPageSize)
@@ -289,6 +301,7 @@ class _MangaPageState extends State<MangaPage> {
                       controller: search,
                       onChanged: (value) => setState(() {
                         query = value;
+                        _visibleCache = null;
                         page = 0;
                       }),
                       decoration: InputDecoration(
@@ -302,6 +315,7 @@ class _MangaPageState extends State<MangaPage> {
                                   search.clear();
                                   setState(() {
                                     query = '';
+                                    _visibleCache = null;
                                     page = 0;
                                   });
                                 },
@@ -320,6 +334,7 @@ class _MangaPageState extends State<MangaPage> {
                             selected: filter == null,
                             onSelected: (_) => setState(() {
                               filter = null;
+                              _visibleCache = null;
                               page = 0;
                             }),
                           ),
@@ -327,11 +342,12 @@ class _MangaPageState extends State<MangaPage> {
                             ChoiceChip(
                               mouseCursor: WidgetStateMouseCursor.clickable,
                               label: Text(
-                                '${status.label} ${records.where((m) => m.status == status).length}',
+                                '${status.label} ${statusCounts[status]}',
                               ),
                               selected: filter == status,
                               onSelected: (_) => setState(() {
                                 filter = status;
+                                _visibleCache = null;
                                 page = 0;
                               }),
                             ),
@@ -475,7 +491,11 @@ class _MangaPageState extends State<MangaPage> {
                 width: 340,
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(0, 28, 32, 24),
-                  child: _librarySidebar(),
+                  child: _librarySidebar(
+                    statusCounts: statusCounts,
+                    withProgress: withProgress,
+                    ongoing: ongoing,
+                  ),
                 ),
               ),
             ],
@@ -504,6 +524,7 @@ class _MangaPageState extends State<MangaPage> {
                 query = '';
                 filter = null;
                 tagFilter = null;
+                _visibleCache = null;
                 page = 0;
               });
             },

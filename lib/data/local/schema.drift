@@ -51,6 +51,7 @@ CREATE TABLE watch_history (
   created_at TEXT NOT NULL
 );
 CREATE INDEX history_anime ON watch_history(anime_uuid, watched_on);
+CREATE INDEX history_global_timeline ON watch_history(watched_on DESC, watched_at DESC, id DESC);
 
 CREATE TABLE anime_notes (
   uuid TEXT NOT NULL PRIMARY KEY,

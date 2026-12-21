@@ -126,6 +126,7 @@ class AnimeMetadata {
   final bool? isFinished;
   final List<String> cast;
   final List<String> castAliases;
+  final List<String> tags;
 
   const AnimeMetadata({
     required this.title,
@@ -142,6 +143,7 @@ class AnimeMetadata {
     this.isFinished,
     this.cast = const <String>[],
     this.castAliases = const <String>[],
+    this.tags = const <String>[],
   });
 }
 

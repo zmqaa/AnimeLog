@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -6,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../shared/chart_tooltip.dart';
 
 import '../../core/api/ai_intake.dart';
-import '../../core/api/library_insights.dart';
 import '../../core/api/library_repository.dart';
 import '../../core/domain/library_statistics.dart';
 import '../../core/domain/quick_record_models.dart';
@@ -17,6 +15,10 @@ import '../shared/page_state.dart';
 
 class OverviewPage extends StatefulWidget {
   final List<AnimeRecord> records;
+  final List<WatchHistoryRecord> history;
+  final bool historyLoading;
+  final Object? historyError;
+  final VoidCallback? onRetryHistory;
   final LibraryRepository repository;
   final CoverStore? covers;
   final bool loading;
@@ -29,6 +31,10 @@ class OverviewPage extends StatefulWidget {
   const OverviewPage({
     super.key,
     required this.records,
+    required this.history,
+    required this.historyLoading,
+    this.historyError,
+    this.onRetryHistory,
     required this.repository,
     required this.onAdd,
     required this.onOpen,
@@ -45,57 +51,18 @@ class OverviewPage extends StatefulWidget {
 
 class _OverviewPageState extends State<OverviewPage>
     with WidgetsBindingObserver {
-  StreamSubscription<List<WatchHistoryRecord>>? subscription;
-  List<WatchHistoryRecord> history = [];
-  Object? historyError;
-  bool historyLoading = true;
+  List<WatchHistoryRecord> get history => widget.history;
+  Object? get historyError => widget.historyError;
+  bool get historyLoading => widget.historyLoading;
   ActivityRange range = ActivityRange.week;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _listen();
   }
 
-  void _listen() {
-    final repository = widget.repository;
-    if (repository is! LibraryInsightsRepository) {
-      historyLoading = false;
-      historyError = '当前数据源未提供观看历史统计';
-      return;
-    }
-    subscription = (repository as LibraryInsightsRepository)
-        .watchAllHistory()
-        .listen(
-          (value) {
-            if (!mounted) return;
-            setState(() {
-              history = value;
-              historyLoading = false;
-              historyError = null;
-            });
-          },
-          onError: (Object error) {
-            if (mounted) {
-              setState(() {
-                historyError = error;
-                historyLoading = false;
-              });
-            }
-          },
-        );
-  }
-
-  Future<void> _retry() async {
-    await subscription?.cancel();
-    if (!mounted) return;
-    setState(() {
-      historyLoading = true;
-      historyError = null;
-    });
-    _listen();
-  }
+  void _retry() => widget.onRetryHistory?.call();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -105,7 +72,6 @@ class _OverviewPageState extends State<OverviewPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    subscription?.cancel();
     super.dispose();
   }
 

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -7,7 +6,6 @@ import '../shared/history_time.dart';
 import '../shared/chart_tooltip.dart';
 
 import '../../core/api/ai_intake.dart';
-import '../../core/api/library_insights.dart';
 import '../../core/api/library_repository.dart';
 import '../../core/domain/library_statistics.dart';
 import '../../core/domain/quick_record_models.dart';
@@ -29,6 +27,10 @@ enum _TimelineSort { newest, oldest }
 /// on Android that same panel naturally moves below the records.
 class TimelinePage extends StatefulWidget {
   final List<AnimeRecord> records;
+  final List<WatchHistoryRecord> history;
+  final bool historyLoading;
+  final Object? historyError;
+  final VoidCallback? onRetryHistory;
   final LibraryRepository repository;
   final CoverStore? covers;
   final bool loading;
@@ -39,6 +41,10 @@ class TimelinePage extends StatefulWidget {
   const TimelinePage({
     super.key,
     required this.records,
+    required this.history,
+    required this.historyLoading,
+    this.historyError,
+    this.onRetryHistory,
     required this.repository,
     required this.onOpen,
     this.covers,
@@ -52,10 +58,9 @@ class TimelinePage extends StatefulWidget {
 }
 
 class _TimelinePageState extends State<TimelinePage> {
-  StreamSubscription<List<WatchHistoryRecord>>? subscription;
-  List<WatchHistoryRecord> history = [];
-  Object? historyError;
-  bool historyLoading = true;
+  List<WatchHistoryRecord> get history => widget.history;
+  Object? get historyError => widget.historyError;
+  bool get historyLoading => widget.historyLoading;
   ActivityRange range = ActivityRange.week;
   _TimelineViewMode viewMode = _TimelineViewMode.timeline;
   _TimelineGrouping grouping = _TimelineGrouping.day;
@@ -86,53 +91,10 @@ class _TimelinePageState extends State<TimelinePage> {
     });
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _listen();
-  }
-
-  void _listen() {
-    final repository = widget.repository;
-    if (repository is! LibraryInsightsRepository) {
-      historyLoading = false;
-      historyError = '当前数据源未提供观看历史';
-      return;
-    }
-    subscription = (repository as LibraryInsightsRepository)
-        .watchAllHistory()
-        .listen(
-          (value) {
-            if (!mounted) return;
-            setState(() {
-              history = value;
-              historyLoading = false;
-              historyError = null;
-            });
-          },
-          onError: (Object error) {
-            if (!mounted) return;
-            setState(() {
-              historyLoading = false;
-              historyError = error;
-            });
-          },
-        );
-  }
-
-  Future<void> _retry() async {
-    await subscription?.cancel();
-    if (!mounted) return;
-    setState(() {
-      historyLoading = true;
-      historyError = null;
-    });
-    _listen();
-  }
+  void _retry() => widget.onRetryHistory?.call();
 
   @override
   void dispose() {
-    subscription?.cancel();
     search.dispose();
     super.dispose();
   }

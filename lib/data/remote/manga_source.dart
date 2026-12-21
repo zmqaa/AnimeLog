@@ -1,14 +1,44 @@
 import '../../core/anime_log_core.dart';
 import '../../core/api/ai_intake.dart';
+import '../../core/api/bangumi_endpoint.dart';
 import '../../core/api/manga_intake.dart';
 import 'json_http.dart';
 
 class BangumiMangaSource implements MangaMetadataSource {
   final JsonHttp transport;
-  final Uri baseUrl;
+  final Uri? baseUrl;
+  final BangumiEndpointConfig Function()? resolveEndpoint;
 
-  BangumiMangaSource(this.transport, {Uri? baseUrl})
-    : baseUrl = baseUrl ?? Uri.parse('https://api.bgm.tv');
+  BangumiMangaSource(this.transport, {this.baseUrl, this.resolveEndpoint});
+
+  BangumiEndpointConfig get _endpoint =>
+      resolveEndpoint?.call() ?? const BangumiEndpointConfig();
+
+  Uri _endpointUri(String path, {Map<String, String>? queryParameters}) {
+    final fixed = baseUrl;
+    if (fixed != null) {
+      return fixed.resolve(path).replace(queryParameters: queryParameters);
+    }
+    return _endpoint.apiUri(path, queryParameters: queryParameters);
+  }
+
+  Uri _endpointSegments(
+    List<String> segments, {
+    Map<String, String>? queryParameters,
+  }) {
+    final fixed = baseUrl;
+    if (fixed != null) {
+      final prefix = fixed.pathSegments.where((s) => s.isNotEmpty);
+      return fixed.replace(
+        pathSegments: [...prefix, ...segments],
+        queryParameters: queryParameters,
+      );
+    }
+    return _endpoint.apiPathSegments(
+      segments,
+      queryParameters: queryParameters,
+    );
+  }
 
   static const headers = {
     'User-Agent':
@@ -20,25 +50,70 @@ class BangumiMangaSource implements MangaMetadataSource {
     String title,
     RequestScope scope,
   ) async {
-    final response = await transport.json(
-      'POST',
-      baseUrl.resolve('/v0/search/subjects?limit=10&offset=0'),
-      scope,
-      headers: headers,
-      source: true,
-      body: {
-        'keyword': title,
-        'sort': 'match',
-        'filter': {
-          'type': [1],
+    scope.check();
+    List? rawList;
+    final primaryScope = RequestScope(budget: const Duration(seconds: 6));
+    void cancelPrimary() => primaryScope.cancel();
+    scope.attach(cancelPrimary);
+    try {
+      final response = await transport.json(
+        'POST',
+        _endpointUri(
+          '/v0/search/subjects',
+          queryParameters: const {'limit': '10', 'offset': '0'},
+        ),
+        primaryScope,
+        headers: headers,
+        source: true,
+        limit: const Duration(seconds: 6),
+        body: {
+          'keyword': title,
+          'sort': 'match',
+          'filter': {
+            'type': [1],
+          },
         },
-      },
-    );
-    if (response is! Map<String, dynamic> || response['data'] is! List) {
-      throw const NetworkFailure(NetworkFailureKind.source);
+      );
+      if (response is Map<String, dynamic> && response['data'] is List) {
+        rawList = response['data'] as List;
+      }
+    } on NetworkFailure catch (failure) {
+      if (scope.isCancelled || failure.kind == NetworkFailureKind.cancelled) {
+        scope.check();
+      }
+    } finally {
+      scope.detach(cancelPrimary);
+      primaryScope.cancel();
     }
 
-    final subjects = (response['data'] as List)
+    if (rawList == null) {
+      final response = await transport.json(
+        'GET',
+        _endpointSegments(
+          ['search', 'subject', title],
+          queryParameters: const {
+            'type': '1',
+            'responseGroup': 'large',
+            'max_results': '10',
+          },
+        ),
+        scope,
+        headers: headers,
+        source: true,
+        limit: const Duration(seconds: 12),
+      );
+      if (response is! Map<String, dynamic>) {
+        throw const NetworkFailure(NetworkFailureKind.source);
+      }
+      final list = response['list'];
+      if (list == null) return const [];
+      if (list is! List) {
+        throw const NetworkFailure(NetworkFailureKind.source);
+      }
+      rawList = list;
+    }
+
+    final subjects = rawList
         .whereType<Map<String, dynamic>>()
         .where((item) => item['type'] == 1 && item['id'] is int)
         .where((item) => (item['id'] as int) > 0)
@@ -67,7 +142,7 @@ class BangumiMangaSource implements MangaMetadataSource {
   Future<Map<String, dynamic>?> _details(int id, RequestScope scope) async {
     final response = await transport.json(
       'GET',
-      baseUrl.resolve('/v0/subjects/$id'),
+      _endpointUri('/v0/subjects/$id'),
       scope,
       headers: headers,
       source: true,
@@ -125,7 +200,7 @@ class BangumiMangaSource implements MangaMetadataSource {
       illustrators: _infoboxValues(subject, RegExp(r'^(?:作画|插画)$')),
       publishers: _infoboxValues(subject, RegExp(r'^(?:出版社)$')),
       serializations: _infoboxValues(subject, RegExp(r'^(?:连载杂志|连载平台)$')),
-      releaseDate: _date(subject['date']),
+      releaseDate: _date(subject['date'] ?? subject['air_date']),
       startDate: _date(startValue),
       endDate: _date(endValue),
       volumeCount: _positive(subject['volumes']) ?? _positive(volumeValue),
@@ -135,7 +210,7 @@ class BangumiMangaSource implements MangaMetadataSource {
           : ongoing
           ? false
           : null,
-      coverUrl: _httpUrl(cover),
+      coverUrl: _endpoint.canonicalCoverUrl(_httpUrl(cover)),
       summary: _text(subject['summary']),
       tags: _tags(subject['tags']),
       detailLoaded: detailLoaded,

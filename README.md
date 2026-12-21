@@ -50,3 +50,4 @@ flutter build windows --release
 - [AI 录入流程](docs/AI_INTAKE.md)
 - [备份与迁移](docs/BACKUP.md)
 - [界面说明](docs/UI.md)
+- [优化路线图](docs/OPTIMIZATION_PLAN.md)

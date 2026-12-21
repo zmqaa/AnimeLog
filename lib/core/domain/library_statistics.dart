@@ -90,6 +90,7 @@ class ActivityStatistics {
 
 class LibraryStatistics {
   final List<AnimeRecord> records;
+  late final Map<AnimeStatus, int> _statusCounts = _countStatuses();
   late final int episodes = records.fold(0, (n, a) => n + a.progress);
   late final int rewatchRecords = records
       .where((a) => (a.rewatchCount ?? 0) >= 2)
@@ -107,10 +108,17 @@ class LibraryStatistics {
       .toList();
   double? get averageScore =>
       scores.isEmpty ? null : scores.reduce((a, b) => a + b) / scores.length;
-  int countStatus(AnimeStatus status) =>
-      records.where((a) => a.status == status).length;
+  int countStatus(AnimeStatus status) => _statusCounts[status] ?? 0;
 
   LibraryStatistics(this.records);
+
+  Map<AnimeStatus, int> _countStatuses() {
+    final counts = {for (final status in AnimeStatus.values) status: 0};
+    for (final record in records) {
+      counts[record.status] = counts[record.status]! + 1;
+    }
+    return counts;
+  }
 
   List<StatisticBucket> get scoreDistribution => [
     for (var score = 0; score <= 10; score++)

@@ -20,6 +20,7 @@ class LibraryController extends ChangeNotifier {
   final int pageSize;
   StreamSubscription<List<AnimeRecord>>? _subscription;
   List<AnimeRecord> records = [];
+  List<AnimeRecord>? _visibleCache;
   String query = '';
   AnimeStatus? filter;
   String? tagFilter;
@@ -32,8 +33,24 @@ class LibraryController extends ChangeNotifier {
   bool _disposed = false;
   bool _retrying = false;
 
-  LibraryController(this.repository, {this.pageSize = collectionPageSize}) {
-    _listen();
+  LibraryController(
+    this.repository, {
+    this.pageSize = collectionPageSize,
+    bool subscribeToRepository = true,
+    List<AnimeRecord>? initialRecords,
+  }) {
+    if (initialRecords != null) {
+      records = initialRecords;
+      loading = false;
+    }
+    if (subscribeToRepository) _listen();
+  }
+
+  /// Keeps page-local filters while replacing records from a shared feed.
+  void syncRecords(List<AnimeRecord> value) {
+    records = value;
+    _visibleCache = null;
+    page = boundedPage(page, visible.length, pageSize);
   }
 
   void _listen() {
@@ -41,6 +58,7 @@ class LibraryController extends ChangeNotifier {
       (value) {
         if (_disposed) return;
         records = value;
+        _visibleCache = null;
         page = boundedPage(page, visible.length, pageSize);
         loading = false;
         error = null;
@@ -76,6 +94,10 @@ class LibraryController extends ChangeNotifier {
   }
 
   List<AnimeRecord> get visible {
+    final cached = _visibleCache;
+    if (cached != null) return cached;
+
+    final needle = query.trim().toLowerCase();
     final result = records
         .where(
           (a) =>
@@ -91,7 +113,7 @@ class LibraryController extends ChangeNotifier {
                       '${a.tags.join(' ')} ${a.metadata.cast.join(' ')} '
                       '${a.metadata.castAliases.join(' ')}')
                   .toLowerCase()
-                  .contains(query.trim().toLowerCase()),
+                  .contains(needle),
         )
         .toList();
     result.sort((a, b) {
@@ -103,11 +125,12 @@ class LibraryController extends ChangeNotifier {
       };
       return order == 0 ? a.uuid.compareTo(b.uuid) : order;
     });
-    return result;
+    return _visibleCache = result;
   }
 
   void selectSort(LibrarySort value) {
     sort = value;
+    _visibleCache = null;
     page = 0;
     notifyListeners();
   }
@@ -117,30 +140,35 @@ class LibraryController extends ChangeNotifier {
     filter = null;
     tagFilter = null;
     castFilter = null;
+    _visibleCache = null;
     page = 0;
     notifyListeners();
   }
 
   void search(String value) {
     query = value;
+    _visibleCache = null;
     page = 0;
     notifyListeners();
   }
 
   void selectStatus(AnimeStatus? value) {
     filter = value;
+    _visibleCache = null;
     page = 0;
     notifyListeners();
   }
 
   void selectTag(String? value) {
     tagFilter = value;
+    _visibleCache = null;
     page = 0;
     notifyListeners();
   }
 
   void selectCast(String? value) {
     castFilter = value;
+    _visibleCache = null;
     page = 0;
     notifyListeners();
   }

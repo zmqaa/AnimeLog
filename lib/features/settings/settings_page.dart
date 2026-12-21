@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../application/ai_settings.dart';
 import '../../application/backup_service.dart';
+import '../../application/bangumi_settings.dart';
 import '../../core/api/ai_intake.dart';
+import '../../core/api/bangumi_endpoint.dart';
 import '../../core/ai/ai_provider_presets.dart';
 import '../shared/app_theme.dart';
 import '../shared/appearance_controls.dart';
@@ -14,11 +16,13 @@ class SettingsPage extends StatefulWidget {
   final int animeCount;
   final AiSettings? ai;
   final BackupService? backups;
+  final BangumiSettings? bangumi;
   const SettingsPage({
     super.key,
     required this.animeCount,
     this.ai,
     this.backups,
+    this.bangumi,
   });
 
   @override
@@ -30,10 +34,29 @@ class _SettingsPageState extends State<SettingsPage> {
   bool loading = true;
   bool loadFailed = false;
 
+  late final TextEditingController bangumiMirror;
+  bool coverProxyFallback = true;
+  bool bangumiBusy = false;
+  bool bangumiTesting = false;
+  String? bangumiMessage;
+  bool bangumiMessageIsError = false;
+  RequestScope? bangumiScope;
+
   @override
   void initState() {
     super.initState();
+    final initialBangumi =
+        widget.bangumi?.config ?? const BangumiEndpointConfig();
+    bangumiMirror = TextEditingController(text: initialBangumi.mirror);
+    coverProxyFallback = initialBangumi.coverProxyFallback;
     _loadConfiguration();
+  }
+
+  @override
+  void dispose() {
+    bangumiScope?.cancel();
+    bangumiMirror.dispose();
+    super.dispose();
   }
 
   Future<void> _loadConfiguration() async {
@@ -69,6 +92,120 @@ class _SettingsPageState extends State<SettingsPage> {
         builder: (_) => BackupPage(service: widget.backups!),
       ),
     );
+  }
+
+  BangumiEndpointConfig get _draftBangumi => BangumiEndpointConfig(
+    mirror: bangumiMirror.text,
+    coverProxyFallback: coverProxyFallback,
+  );
+
+  Future<void> _saveBangumi() async {
+    final service = widget.bangumi;
+    if (service == null || bangumiBusy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      bangumiBusy = true;
+      bangumiTesting = false;
+      bangumiMessage = null;
+      bangumiMessageIsError = false;
+    });
+    try {
+      await service.save(_draftBangumi);
+      if (mounted) {
+        bangumiMirror.text = service.config.mirror;
+        setState(() {
+          bangumiMessage = service.config.hasCustomMirror
+              ? '已保存，将优先使用镜像 ${service.config.apiBaseUri}'
+              : '已保存，当前使用官方 api.bgm.tv';
+        });
+      }
+    } on FormatException catch (failure) {
+      if (mounted) {
+        setState(() {
+          bangumiMessage = failure.message;
+          bangumiMessageIsError = true;
+        });
+      }
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          bangumiMessage = '保存失败：$failure';
+          bangumiMessageIsError = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => bangumiBusy = false);
+    }
+  }
+
+  Future<void> _testBangumi() async {
+    final service = widget.bangumi;
+    if (service == null || bangumiBusy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      bangumiBusy = true;
+      bangumiTesting = true;
+      bangumiMessage = null;
+      bangumiMessageIsError = false;
+    });
+    final scope = bangumiScope = RequestScope(
+      budget: const Duration(seconds: 12),
+    );
+    try {
+      final candidate = _draftBangumi;
+      final resolved = candidate.validateAndResolveApiBase();
+      await service.testConnection(candidate, scope);
+      if (mounted) {
+        setState(() {
+          bangumiMessage = '连接成功（$resolved），记得点击保存。';
+        });
+      }
+    } on FormatException catch (failure) {
+      if (mounted) {
+        setState(() {
+          bangumiMessage = failure.message;
+          bangumiMessageIsError = true;
+        });
+      }
+    } on NetworkFailure catch (failure) {
+      if (mounted && failure.kind != NetworkFailureKind.cancelled) {
+        setState(() {
+          bangumiMessage = switch (failure.kind) {
+            NetworkFailureKind.offline => '无法连接该地址，请检查网络或更换镜像域名。',
+            NetworkFailureKind.timeout => '连接超时，该地址当前可能不可达。',
+            NetworkFailureKind.rateLimited => '该地址暂时触发限流，请稍后再试。',
+            _ => '该地址未返回有效的 Bangumi API 响应。',
+          };
+          bangumiMessageIsError = true;
+        });
+      }
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          bangumiMessage = '连接测试失败：$failure';
+          bangumiMessageIsError = true;
+        });
+      }
+    } finally {
+      if (identical(bangumiScope, scope)) bangumiScope = null;
+      if (mounted) {
+        setState(() {
+          bangumiBusy = false;
+          bangumiTesting = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _resetBangumi() async {
+    final service = widget.bangumi;
+    if (service == null || bangumiBusy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      bangumiMirror.clear();
+      coverProxyFallback = true;
+    });
+    await _saveBangumi();
   }
 
   @override
@@ -122,6 +259,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 );
               },
             ),
+            if (widget.bangumi != null) ...[
+              const SizedBox(height: 18),
+              _bangumiPanel(context),
+            ],
             const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
@@ -184,6 +325,109 @@ class _SettingsPageState extends State<SettingsPage> {
             onPressed: _openAi,
             icon: const Icon(Icons.tune, size: 18),
             label: const Text('AI 设置'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bangumiPanel(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final draft = _draftBangumi;
+    String preview;
+    bool previewError = false;
+    try {
+      final api = draft.validateAndResolveApiBase();
+      final imgHost = draft.mirrorImageHost;
+      preview = imgHost != null ? 'API：$api · 封面优先走 $imgHost' : 'API：$api';
+    } on FormatException catch (failure) {
+      preview = failure.message;
+      previewError = true;
+    }
+    final isDefault = bangumiMirror.text.trim().isEmpty && coverProxyFallback;
+
+    return SettingsPanel(
+      icon: Icons.public_outlined,
+      title: 'Bangumi 数据源',
+      subtitle: '直连受限时可填公益镜像或自建反代',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const Key('bangumi-mirror-field'),
+            controller: bangumiMirror,
+            enabled: !bangumiBusy,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            onChanged: (_) => setState(() {
+              bangumiMessage = null;
+              bangumiMessageIsError = false;
+            }),
+            decoration: InputDecoration(
+              labelText: '镜像域名或 API 地址（选填）',
+              hintText: '留空使用官方 api.bgm.tv，例如 bgm.lat',
+              helperText: preview,
+              helperMaxLines: 2,
+              helperStyle: previewError
+                  ? theme.textTheme.bodySmall?.copyWith(color: colors.error)
+                  : theme.textTheme.bodySmall,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            key: const Key('bangumi-cover-proxy-switch'),
+            contentPadding: EdgeInsets.zero,
+            value: coverProxyFallback,
+            onChanged: bangumiBusy
+                ? null
+                : (value) => setState(() {
+                    coverProxyFallback = value;
+                    bangumiMessage = null;
+                    bangumiMessageIsError = false;
+                  }),
+            title: const Text('封面直连失败时使用公共图片代理兜底'),
+            subtitle: const Text('通过 wsrv.nl 拉取并缓存到本地，仅用于封面图片，不改动本地记录和备份地址。'),
+          ),
+          if (bangumiMessage != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              bangumiMessage!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: bangumiMessageIsError ? colors.error : colors.primary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              FilledButton.icon(
+                key: const Key('save-bangumi-settings'),
+                onPressed: bangumiBusy ? null : _saveBangumi,
+                icon: const Icon(Icons.check, size: 18),
+                label: const Text('保存'),
+              ),
+              OutlinedButton.icon(
+                key: const Key('test-bangumi-settings'),
+                onPressed: bangumiBusy ? null : _testBangumi,
+                icon: bangumiTesting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.network_check_outlined, size: 18),
+                label: Text(bangumiTesting ? '测试中…' : '测试连通'),
+              ),
+              if (!isDefault)
+                TextButton(
+                  key: const Key('reset-bangumi-settings'),
+                  onPressed: bangumiBusy ? null : _resetBangumi,
+                  child: const Text('恢复默认'),
+                ),
+            ],
           ),
         ],
       ),

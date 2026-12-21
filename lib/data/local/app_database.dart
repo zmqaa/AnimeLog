@@ -12,8 +12,13 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.file(File file) =>
       AppDatabase(NativeDatabase.createInBackground(file));
 
+  /// Opens the database and completes pending migrations without loading rows.
+  Future<void> ensureReady() async {
+    await customSelect('SELECT 1 FROM anime LIMIT 1').get();
+  }
+
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -41,6 +46,9 @@ class AppDatabase extends _$AppDatabase {
           );
         }
         await migrator.createTable(manga);
+      }
+      if (from < 4) {
+        await migrator.createIndex(historyGlobalTimeline);
       }
     },
     beforeOpen: (_) async {

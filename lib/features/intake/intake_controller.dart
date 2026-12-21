@@ -61,6 +61,7 @@ class IntakeController extends ChangeNotifier {
       'premiereDate': details?.premiereDate ?? '',
       'cast': details?.cast.join('，') ?? '',
       'castAliases': details?.castAliases.join('，') ?? '',
+      'tags': details?.tags.join('，') ?? '',
       'progress': '0',
     },
   };

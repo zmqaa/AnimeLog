@@ -25,6 +25,8 @@ class AnimeCover extends StatefulWidget {
 }
 
 class _AnimeCoverState extends State<AnimeCover> {
+  static const int _maxDecodeDimension = 1600;
+
   Future<Uint8List?>? future;
   @override
   void initState() {
@@ -59,34 +61,58 @@ class _AnimeCoverState extends State<AnimeCover> {
     );
   }
 
-  Widget remote() => widget.url == null
+  int _decodeDimension(double logicalSize, double devicePixelRatio) {
+    if (!logicalSize.isFinite || logicalSize <= 0) return _maxDecodeDimension;
+    final physicalSize = logicalSize * devicePixelRatio;
+    if (!physicalSize.isFinite || physicalSize >= _maxDecodeDimension) {
+      return _maxDecodeDimension;
+    }
+    final pixels = physicalSize.ceil();
+    return pixels.clamp(1, _maxDecodeDimension).toInt();
+  }
+
+  Widget remote({required int cacheWidth, required int cacheHeight}) =>
+      widget.url == null
       ? placeholder()
       : Image.network(
           widget.url!,
           fit: BoxFit.cover,
+          cacheWidth: cacheWidth,
+          cacheHeight: cacheHeight,
           errorBuilder: (_, _, _) => placeholder(),
         );
+
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: widget.width,
-    height: widget.height,
-    child: ClipRRect(
-      borderRadius: widget.borderRadius,
-      child: future == null
-          ? remote()
-          : FutureBuilder<Uint8List?>(
-              future: future,
-              builder: (context, snapshot) =>
-                  snapshot.connectionState != ConnectionState.done
-                  ? placeholder()
-                  : snapshot.data == null
-                  ? remote()
-                  : Image.memory(
-                      snapshot.data!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => remote(),
-                    ),
-            ),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final devicePixelRatio = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1;
+    final cacheWidth = _decodeDimension(widget.width, devicePixelRatio);
+    final cacheHeight = _decodeDimension(widget.height, devicePixelRatio);
+    return SizedBox(
+      width: widget.width,
+      height: widget.height,
+      child: ClipRRect(
+        borderRadius: widget.borderRadius,
+        child: future == null
+            ? remote(cacheWidth: cacheWidth, cacheHeight: cacheHeight)
+            : FutureBuilder<Uint8List?>(
+                future: future,
+                builder: (context, snapshot) =>
+                    snapshot.connectionState != ConnectionState.done
+                    ? placeholder()
+                    : snapshot.data == null
+                    ? remote(cacheWidth: cacheWidth, cacheHeight: cacheHeight)
+                    : Image.memory(
+                        snapshot.data!,
+                        fit: BoxFit.cover,
+                        cacheWidth: cacheWidth,
+                        cacheHeight: cacheHeight,
+                        errorBuilder: (_, _, _) => remote(
+                          cacheWidth: cacheWidth,
+                          cacheHeight: cacheHeight,
+                        ),
+                      ),
+              ),
+      ),
+    );
+  }
 }

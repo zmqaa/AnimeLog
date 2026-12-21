@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../shared/form_controls.dart';
@@ -10,7 +8,6 @@ import '../../application/metadata_completion.dart';
 import '../../core/anime_log_core.dart';
 import '../../core/api/library_repository.dart';
 import '../../core/api/ai_intake.dart';
-import '../../core/api/library_insights.dart';
 import '../detail/detail_page.dart';
 import '../library/library_controller.dart';
 import '../shared/app_theme.dart';
@@ -22,6 +19,14 @@ enum _ManagementTab { records, history }
 
 class DataManagementPage extends StatefulWidget {
   final ManualLibrary useCases;
+  final List<AnimeRecord> records;
+  final bool recordsLoading;
+  final Object? recordsError;
+  final VoidCallback? onRetryRecords;
+  final List<WatchHistoryRecord> history;
+  final bool historyLoading;
+  final Object? historyError;
+  final VoidCallback? onRetryHistory;
   final CoverStore? covers;
   final MetadataCompletionService? metadataCompletion;
   final VoidCallback? onLibrary;
@@ -29,6 +34,14 @@ class DataManagementPage extends StatefulWidget {
   const DataManagementPage({
     super.key,
     required this.useCases,
+    required this.records,
+    required this.recordsLoading,
+    this.recordsError,
+    this.onRetryRecords,
+    required this.history,
+    required this.historyLoading,
+    this.historyError,
+    this.onRetryHistory,
     this.covers,
     this.metadataCompletion,
     this.onLibrary,
@@ -42,68 +55,32 @@ class _DataManagementPageState extends State<DataManagementPage> {
   late final c = LibraryController(
     widget.useCases.records,
     pageSize: managementPageSize,
+    subscribeToRepository: false,
+    initialRecords: widget.records,
   );
   final search = TextEditingController();
   final scroll = ScrollController();
-  StreamSubscription<List<WatchHistoryRecord>>? historySubscription;
-  List<WatchHistoryRecord> history = [];
+  List<WatchHistoryRecord> get history => widget.history;
+  bool get historyLoading => widget.historyLoading;
+  Object? get historyError => widget.historyError;
   _ManagementTab tab = _ManagementTab.records;
-  bool historyLoading = true;
-  Object? historyError;
   int historyPage = 0;
   String? selectedHistory;
   String? selectedRecord;
   final Set<String> busy = {};
 
   @override
-  void initState() {
-    super.initState();
-    _listenHistory();
-  }
-
-  void _listenHistory() {
-    final repository = widget.useCases.records;
-    if (repository is! LibraryInsightsRepository) {
-      historyLoading = false;
-      historyError = '当前数据源未提供全部观看历史';
-      return;
-    }
-    historySubscription = (repository as LibraryInsightsRepository)
-        .watchAllHistory()
-        .listen(
-          (value) {
-            if (!mounted) return;
-            setState(() {
-              history = value;
-              historyLoading = false;
-              historyError = null;
-            });
-          },
-          onError: (Object error) {
-            if (!mounted) return;
-            setState(() {
-              historyLoading = false;
-              historyError = error;
-            });
-          },
-        );
-  }
-
-  Future<void> _retryHistory() async {
-    if (historyLoading) return;
-    setState(() {
-      historyLoading = true;
-      historyError = null;
-    });
-    await historySubscription?.cancel();
-    if (mounted) {
-      setState(_listenHistory);
+  void didUpdateWidget(covariant DataManagementPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.records, widget.records)) {
+      c.syncRecords(widget.records);
     }
   }
+
+  void _retryHistory() => widget.onRetryHistory?.call();
 
   @override
   void dispose() {
-    historySubscription?.cancel();
     search.dispose();
     scroll.dispose();
     c.dispose();
@@ -314,8 +291,8 @@ class _DataManagementPageState extends State<DataManagementPage> {
           .skip(page * managementPageSize)
           .take(managementPageSize)
           .toList();
-      final loading = c.loading || (isHistory && historyLoading);
-      final error = c.error ?? (isHistory ? historyError : null);
+      final loading = widget.recordsLoading || (isHistory && historyLoading);
+      final error = widget.recordsError ?? (isHistory ? historyError : null);
       return LayoutBuilder(
         builder: (context, size) {
           final inset = size.maxWidth < 600 ? 16.0 : 32.0;
@@ -531,7 +508,9 @@ class _DataManagementPageState extends State<DataManagementPage> {
               error: true,
               details: '$error',
               action: FilledButton(
-                onPressed: c.error != null ? c.retry : _retryHistory,
+                onPressed: widget.recordsError != null
+                    ? widget.onRetryRecords
+                    : _retryHistory,
                 child: const Text('重试'),
               ),
             ),

@@ -14,12 +14,15 @@ import 'data/local/sqlite_manga_repository.dart';
 import 'data/local/sqlite_backup_repository.dart';
 import 'data/platform/backup_files.dart';
 import 'data/platform/local_files.dart';
+import 'data/platform/system_proxy.dart';
 import 'features/library/library_page.dart';
 import 'application/ai_intake.dart';
 import 'application/ai_settings.dart';
+import 'application/bangumi_settings.dart';
 import 'application/manga_intake.dart';
 import 'core/api/ai_intake.dart';
 import 'data/local/sqlite_ai_configuration.dart';
+import 'data/local/sqlite_bangumi_settings.dart';
 import 'data/platform/secure_api_key.dart';
 import 'data/platform/cover_cache.dart';
 import 'data/remote/json_http.dart';
@@ -34,6 +37,7 @@ import 'data/local/sqlite_appearance.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  installSystemProxyOverrides();
   runApp(const _Bootstrap());
 }
 
@@ -47,6 +51,7 @@ class AnimeLogApp extends StatefulWidget {
   final MangaRepository? mangaRepository;
   final MangaIntake? mangaIntake;
   final AppAppearance? appearance;
+  final BangumiSettings? bangumiSettings;
   const AnimeLogApp({
     super.key,
     required this.useCases,
@@ -58,6 +63,7 @@ class AnimeLogApp extends StatefulWidget {
     this.mangaRepository,
     this.mangaIntake,
     this.appearance,
+    this.bangumiSettings,
   });
 
   @override
@@ -100,6 +106,7 @@ class _AnimeLogAppState extends State<AnimeLogApp> {
           metadataCompletion: widget.metadataCompletion,
           mangaRepository: widget.mangaRepository,
           mangaIntake: widget.mangaIntake,
+          bangumiSettings: widget.bangumiSettings,
         ),
       ),
     ),
@@ -123,6 +130,7 @@ class _BootstrapState extends State<_Bootstrap> {
   MangaRepository? mangaRepository;
   MangaIntake? mangaIntake;
   AppAppearance? appearance;
+  BangumiSettings? bangumiSettings;
   Object? error;
   @override
   void initState() {
@@ -140,10 +148,12 @@ class _BootstrapState extends State<_Bootstrap> {
       );
       final repository = SqliteLibraryRepository(opening);
       final mangaRepository = SqliteMangaRepository(opening);
-      await repository.all();
+      await opening.ensureReady();
       final appearanceStore = SqliteAppearanceStore(opening);
       final mode = await appearanceStore.load();
       final accent = await appearanceStore.loadAccent();
+      final bangumiStore = SqliteBangumiSettingsStore(opening);
+      final bangumiConfig = await bangumiStore.load();
       if (!mounted) {
         await opening.close();
         return;
@@ -162,7 +172,16 @@ class _BootstrapState extends State<_Bootstrap> {
           File(p.join(directory.path, 'intake-draft.json')),
         );
         final transport = JsonHttp();
-        final source = BangumiSourceProvider(transport);
+        final configuredBangumi = BangumiSettings(
+          config: bangumiConfig,
+          persist: bangumiStore.save,
+          transport: transport,
+        );
+        bangumiSettings = configuredBangumi;
+        final source = BangumiSourceProvider(
+          transport,
+          resolveEndpoint: () => configuredBangumi.config,
+        );
         metadataCompletion = MetadataCompletionService(repository, source);
         final configuredAi = AiIntake(
           AiSettings(
@@ -175,11 +194,15 @@ class _BootstrapState extends State<_Bootstrap> {
         aiIntake = configuredAi;
         mangaIntake = MangaIntake(
           configuredAi.settings,
-          BangumiMangaSource(transport),
+          BangumiMangaSource(
+            transport,
+            resolveEndpoint: () => configuredBangumi.config,
+          ),
         );
         covers = FileCoverCache(
           Directory(p.join(directory.path, 'covers')),
           transport,
+          resolveEndpoint: () => configuredBangumi.config,
         );
         backups = BackupService(
           SqliteBackupRepository(
@@ -199,6 +222,7 @@ class _BootstrapState extends State<_Bootstrap> {
   @override
   void dispose() {
     appearance?.dispose();
+    bangumiSettings?.dispose();
     database?.close();
     super.dispose();
   }
@@ -215,6 +239,7 @@ class _BootstrapState extends State<_Bootstrap> {
           mangaRepository: mangaRepository,
           mangaIntake: mangaIntake,
           appearance: appearance,
+          bangumiSettings: bangumiSettings,
         )
       : MaterialApp(
           builder: (context, child) => AppClickCursor(child: child!),

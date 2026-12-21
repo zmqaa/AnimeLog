@@ -4616,6 +4616,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'history_anime',
     'CREATE INDEX history_anime ON watch_history (anime_uuid, watched_on)',
   );
+  late final Index historyGlobalTimeline = Index(
+    'history_global_timeline',
+    'CREATE INDEX history_global_timeline ON watch_history (watched_on DESC, watched_at DESC, id DESC)',
+  );
   late final AnimeNotes animeNotes = AnimeNotes(this);
   late final Index overallNote = Index(
     'overall_note',
@@ -4653,6 +4657,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     animeSource,
     watchHistory,
     historyAnime,
+    historyGlobalTimeline,
     animeNotes,
     overallNote,
     intakeCommits,

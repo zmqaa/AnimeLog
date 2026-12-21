@@ -1,6 +1,76 @@
 # 实现状态与实际检查
 
-更新：2026-10-12。应用版本为 1.0.35+36，Flutter 3.47.7 / Dart 3.13.5，SDK 使用 D:/dev/flutter。当前源码为 schema v3，本次没有修改数据库 schema 或应用身份，没有重新执行 flutter create，没有修改 D:/Projects/AnimeTrack。以下区分最新打包、源码调整、此前打包和历史阶段的实际结果。
+更新：2026-12-21。源码版本为 1.0.44+45，Flutter 3.47.7 / Dart 3.13.5，SDK 使用 D:/dev/flutter；schema v4。最新完整双端包为 1.0.39+40；本轮 Windows 1.0.44+45 release 已构建并同步至固定使用目录，沿用上轮记录未触发 Android 依赖下载／打包，现有最新 Android 包仍为 1.0.39+40。没有改动既有数据、应用身份或数据位置；没有重新执行 flutter create，也没有修改 D:/Projects/AnimeTrack。以下区分本轮源码、最新完整双端包及历史阶段的实际结果。
+
+## 本次 1.0.44+45 动漫录入接入 Bangumi 标签与声优
+
+- [quick_record_models.dart](file:///d:/Projects/AnimeLog/lib/core/domain/quick_record_models.dart) 的 `AnimeMetadata` 增加可选 `tags`（默认空列表），不改动 SQLite schema 与 JSON 备份格式。
+- [bangumi_source.dart](file:///d:/Projects/AnimeLog/lib/data/remote/bangumi_source.dart) 在读取动漫详情时按热度提取最多 12 个 Bangumi 标签，并并行请求 `/v0/subjects/{id}/characters`（6 秒独立子超时、失败不阻塞主详情）提取最多 10 位声优；[intake_controller.dart](file:///d:/Projects/AnimeLog/lib/features/intake/intake_controller.dart) 将提取到的标签与声优自动预填到录入编辑页，资料补全服务同时复用提取到的声优字段。
+- 3 个修改 Dart 文件已格式化；`flutter analyze --no-pub` 输出 `No issues found!`。未运行自动化测试、启动应用、操作界面或真实接口联调。
+- Windows release 构建成功，独立输出 `build/package/1.0.44/windows` 共 24 个文件；ZIP 为 14.73 MiB，SHA-256 为 `49032A8C49F0740781DC1E9130182F35791DA046FE446F55E47680A430D57649`，exe 文件／产品版本为 1.0.44+45。固定使用目录 `build/windows/x64/runner/Release` 已正常关闭旧版并更新，24 个文件逐项哈希一致，校验值已追加到 `dist/SHA256SUMS.txt`。未构建 Android 1.0.44 APK。
+
+## 此前 1.0.43+44 Bangumi 搜索旧版接口自动回退
+
+- 针对 Bangumi 新版 `POST /v0/search/subjects` 偶发挂起／超时的问题，在 [bangumi_source.dart](file:///d:/Projects/AnimeLog/lib/data/remote/bangumi_source.dart)（动漫 `type=2`）与 [manga_source.dart](file:///d:/Projects/AnimeLog/lib/data/remote/manga_source.dart)（漫画 `type=1`）中增加子作用域限时（6 秒）与自动回退：新版搜索超时或异常时自动切换至旧版 `GET /search/subject/{keyword}?type=...&responseGroup=large`，并兼容旧版 `air_date` / `eps_count` 字段；[bangumi_endpoint.dart](file:///d:/Projects/AnimeLog/lib/core/api/bangumi_endpoint.dart) 新增 `apiPathSegments` 安全编码路径段，并将旧版返回的 `http://lain.bgm.tv` 统一规范为 `https://lain.bgm.tv`。
+- 3 个修改 Dart 文件已格式化；`flutter analyze --no-pub` 输出 `No issues found!`；经用户授权执行 `dart run scripts/check_bangumi.dart` 通过（返回 20 个候选，详情读取正常）。未运行自动化测试、启动应用或操作界面。
+- Windows release 构建成功，独立输出 `build/package/1.0.43/windows` 共 24 个文件；ZIP 为 14.73 MiB，SHA-256 为 `9309F832FEE7B7F3C5DA7F3073199292673FFC023D592B78C6F44CC1E760322D`，exe 文件／产品版本为 1.0.43+44。固定使用目录 `build/windows/x64/runner/Release` 已正常关闭旧版并更新，24 个文件逐项哈希一致，校验值已追加到 `dist/SHA256SUMS.txt`。未构建 Android 1.0.43 APK。
+
+## 此前 1.0.42+43 Windows 自动读取系统代理
+
+- 新增 [system_proxy.dart](file:///d:/Projects/AnimeLog/lib/data/platform/system_proxy.dart)，通过纯 `dart:ffi` 调用 `winhttp.dll` 的 `WinHttpGetIEProxyConfigForCurrentUser`（零新增依赖、不启动子进程）并在 `main()` 注册全局 `HttpOverrides`：优先遵守环境变量代理，未设置时在 Windows 上自动读取当前系统代理与绕过规则（2 秒缓存，开关代理无需重启生效）。
+- 2 个修改／新增 Dart 文件已格式化；`flutter analyze --no-pub` 输出 `No issues found!`。未运行自动化测试、启动应用、操作界面或真实接口联调。
+- Windows release 构建成功，独立输出 `build/package/1.0.42/windows` 共 24 个文件；ZIP 为 14.73 MiB，SHA-256 为 `3393016BEA3BB064691662C230BF66F25C90AA643987C5D0E0CF908E3C88D4EA`，exe 文件／产品版本为 1.0.42+43。固定使用目录 `build/windows/x64/runner/Release` 已正常关闭旧版并更新，24 个文件逐项哈希一致，校验值已追加到 `dist/SHA256SUMS.txt`。未构建 Android 1.0.42 APK。
+
+## 此前 1.0.41+42 Bangumi 镜像配置与封面代理兜底
+
+- 新增 `BangumiEndpointConfig`、`BangumiSettings` 与 `SqliteBangumiSettingsStore`，复用现有 `app_settings` 表持久化 `bangumi_mirror` 与 `bangumi_cover_proxy_fallback`（默认开启），不改 schema，不影响现有数据与 JSON 备份格式。
+- `BangumiSourceProvider` 与 `BangumiMangaSource` 支持动态读取当前 Bangumi 镜像配置（留空走官方 `https://api.bgm.tv`；填镜像根域名如 `bgm.lat` 自动映射 `api.<域名>` 与封面 `lain.<域名>`；填完整 URL 时按自定义地址请求）；镜像响应中改写过的封面域名会还原为规范的 `lain.bgm.tv` 存入本地与备份。
+- `FileCoverCache` 按「本地缓存 → 镜像封面域名（若配置） → 原地址直连 → `wsrv.nl` 公共图片代理（若开启兜底）」顺序拉取封面，任意通道成功后均按原地址哈希落盘缓存。
+- 设置页新增「Bangumi 数据源」卡片，支持选填镜像域名／API 地址、开关封面公共代理兜底、保存、测试连通与恢复默认。
+- 修改与新增的 9 个 Dart 文件已由 `dart format` 格式化；`flutter analyze --no-pub` 输出 `No issues found!`。未运行自动化测试、启动应用、操作界面或进行真实接口联调。
+- Windows release 复用本地 ATL 与独立 CMake 缓存构建成功，独立输出 `build/package/1.0.41/windows` 共 24 个文件；ZIP 为 14.72 MiB，SHA-256 为 `201A3FBB11FDFC5DBB0A2175643FAD326F9DE8365F910E4EE5B379E4484FC9D2`，exe 文件／产品版本为 1.0.41+42。固定使用目录 `build/windows/x64/runner/Release` 的 24 个文件逐项与独立输出哈希一致，校验值已追加到 `dist/SHA256SUMS.txt`。未构建 Android 1.0.41 APK，未验证真机安装、实际断梯子直连或镜像站连通效果。
+
+## 此前 1.0.40+41 筛选与状态计数去重
+
+- 动漫库和漫画库缓存筛选／排序结果，记录更新或筛选条件变化时清除缓存；漫画页同一轮 build 直接复用结果。没有改变关键词匹配字段、排序规则、分页或结果顺序。
+- 动漫状态数量由同一轮共享的 `LibraryStatistics` 一次遍历计算；漫画页把状态、阅读进度及连载数汇总合并为一次记录遍历。
+- 修改文件已由 `dart format` 检查；`flutter analyze --no-pub` 输出 `No issues found!`。未运行自动化测试、启动应用或操作界面。
+- Windows release 构建成功，独立输出 `build/package/1.0.40/windows` 共 24 个文件；ZIP 为 15.03 MiB，SHA-256 为 `EB02FB3A1108D2D1D05527BAB8508EE9ED17BB3B80D541ECCE28831245AE10F8`，exe 文件／产品版本为 1.0.40+41。固定使用目录 `build/windows/x64/runner/Release` 的 24 个文件逐项与独立输出哈希一致。
+- Android 准备脚本运行时输出依赖解析／下载信息。根据项目打包约定，本轮在此停止 Android release 打包，未更新 Android APK，也未验证 APK 身份或签名；现有最新 Android 包仍为 1.0.39+40。Windows ZIP 的校验值已追加到 `dist/SHA256SUMS.txt`。未验证实际页面响应、真机安装或覆盖升级。
+
+## 最近完整双端版本 1.0.39+40 时间轴排序索引
+
+- 为 `watch_history` 增加 `history_global_timeline` 复合索引，顺序为 `watched_on DESC, watched_at DESC, id DESC`，对应全局历史订阅的排序；原有按作品查询索引保留。
+- schema 从 v3 升至 v4。升级只通过 Drift `createIndex` 建索引，不重建表、不改写历史或关系。新数据库创建时也包含该索引。
+- 使用内存 SQLite 对照查询计划：原索引计划为 `SCAN watch_history` 并 `USE TEMP B-TREE FOR ORDER BY`；增加新索引后为 `SCAN watch_history USING INDEX history_global_timeline`，不再使用临时排序。没有读取本机数据库。`dart run build_runner build` 成功；`flutter analyze --no-pub` 输出 `No issues found!`。没有运行自动化测试或启动应用。
+- Windows release 构建成功，独立输出为 `build/package/1.0.39/windows`，共 24 个文件；ZIP 为 15.03 MiB，SHA-256 为 `4B3634098135349976066956DF7D04609D5746F1CBDCD90C3783C94F7A8C8376`。固定使用目录的 24 个文件逐项与独立输出 SHA-256 一致，exe 文件／产品版本均为 1.0.39+40。
+- Android release 离线构建成功，Gradle 为 258 个任务（42 个执行、216 个复用）。APK 为 64.64 MiB，包名 `app.animelog.offline`、versionName 1.0.39、versionCode 40、arm64-v8a／armeabi-v7a／x86_64 ABI 已核验；未包含 debug kernel，release 没有 debuggable 标记，旧签名证书 SHA-256 仍为 `d3d4d96f6a1a67037e7f50f6af3a1e883ce6d6cd606d91340b41e261117118f0`。交付 APK 与构建输出 SHA-256 一致，为 `4D88544889A14DD85BB8D482E857A576B71896AD13F17CC613E16842A0257035`。
+- 两端包校验值已追加到 `dist/SHA256SUMS.txt`，旧包保留。没有验证真机升级或实际时间轴体验。
+
+## 本次 1.0.38+39 封面缓存与图片解码优化
+
+- 封面磁盘缓存总量限制为 128 MiB，超出时按文件最近修改时间从旧到新淘汰；首次访问时清理已有超额缓存，并清理崩溃遗留的 `.tmp` 文件。单张缓存／下载上限继续为 5 MiB。清理只作用于封面缓存目录，不涉及用户记录。
+- `AnimeCover` 将组件逻辑宽高按设备像素比换算为图片解码目标尺寸，单边最多 1600 像素；缓存图片与远程回退图片共用该尺寸，保留原有裁剪、失败占位和缓存不可写时显示下载结果的行为。
+- 两个 Dart 文件已格式化；`flutter analyze --no-pub` 输出 `No issues found!`。未运行自动化测试、启动应用或操作界面。
+- Windows release 构建成功，独立输出为 `build/package/1.0.38/windows`，共 24 个文件；ZIP 为 15.03 MiB，SHA-256 为 `1DD8C2511DE4C4B60C133CA717355C1D0F085A48D382DD02FF6AE373A2245C0A`。固定使用目录的 24 个文件逐项与独立输出 SHA-256 一致，exe 文件／产品版本均为 1.0.38+39。
+- Android release 离线构建成功，Gradle 为 258 个任务（42 个执行、216 个复用）。APK 为 64.64 MiB，包名 `app.animelog.offline`、versionName 1.0.38、versionCode 39、arm64-v8a／armeabi-v7a／x86_64 ABI 已核验；未包含 debug kernel，release 没有 debuggable 标记，旧签名证书 SHA-256 仍为 `d3d4d96f6a1a67037e7f50f6af3a1e883ce6d6cd606d91340b41e261117118f0`。交付 APK 与构建输出 SHA-256 一致，为 `ACF53EC104B4821F80B1F81817D388FDDCCD2443FCD1B77C872B8DB9127B7302`。
+- 两端包校验值已追加到 `dist/SHA256SUMS.txt`，旧包保留。未验证真机安装、覆盖升级或页面实际体验。
+
+## 本次 1.0.37+38 共享主页面数据订阅
+
+- `LibraryPage` 统一订阅动漫记录和观看历史。总览、时间轴及数据管理页共用这些结果，移除了它们各自的重复订阅；数据管理页仍保留自己的搜索、筛选、排序、分页和选中状态，并由共享动漫记录更新列表。错误提示与重试仍由对应数据源处理。
+- 5 个相关 Dart 文件已格式化；`flutter analyze --no-pub` 输出 `No issues found!`。没有运行自动化测试、启动应用或操作界面。
+- Windows release 构建成功，独立输出为 `build/package/1.0.37/windows`，共 24 个文件；ZIP 为 15.02 MiB，SHA-256 为 `7CCCFC658FF070C5885CF37D69EA05A1E9CFD8B4C5EE6F121B543A87EF7C3D59`。固定使用目录与独立输出的 24 个文件逐项哈希一致，exe 文件／产品版本均为 1.0.37+38。
+- Android release 离线构建成功，Gradle 为 258 个任务（42 个执行、216 个复用）。APK 为 64.54 MiB，包名 `app.animelog.offline`、versionName 1.0.37、versionCode 38、arm64-v8a／armeabi-v7a／x86_64 ABI 已核验；未包含 debug kernel，release 没有 debuggable 标记，旧签名证书 SHA-256 仍为 `d3d4d96f6a1a67037e7f50f6af3a1e883ce6d6cd606d91340b41e261117118f0`。交付 APK 与构建输出 SHA-256 一致，为 `A86CA60F04D0C8743BD9720D6906828AD143061AAF112C2E96DB9574A1FB5CB2`。
+- 两端包校验值已追加到 `dist/SHA256SUMS.txt`，旧包保留。没有验证真机安装、覆盖升级或实际页面交互。
+
+## 本次 1.0.36+37 启动轻量数据库检查
+
+- 启动检查从 `repository.all()` 改为 `AppDatabase.ensureReady()` 执行 `SELECT 1 FROM anime LIMIT 1`。Drift 仍会打开数据库并完成必要迁移，同时继续发现动漫主表缺失；最多返回一行常量，不再读取、映射整张动漫表。原打开失败提示和重试行为不变。数据库位置、schema v3 和用户数据均未改变。
+- `lib/main.dart`、`lib/data/local/app_database.dart` 已格式化；`flutter analyze --no-pub` 输出 `No issues found!`。没有运行自动化测试、启动应用或操作界面。
+- Windows release 构建成功，独立输出为 `build/package/1.0.36/windows`，共 24 个文件；ZIP 为 15.02 MiB，SHA-256 为 `659ADDC749865BE4F86D6C2DB1A270EA54DA41B6282A7EDC4A48B4B2BB4CBD94`。固定使用目录与独立输出的 24 个文件逐项哈希一致，exe 文件／产品版本均为 1.0.36+37。
+- Android release 离线构建成功，Gradle 为 258 个任务（30 个执行、228 个复用）。APK 为 64.54 MiB，包名 `app.animelog.offline`、versionName 1.0.36、versionCode 37、arm64-v8a／armeabi-v7a／x86_64 ABI 已核验；未包含 debug kernel，release 没有 debuggable 标记，旧签名证书 SHA-256 仍为 `d3d4d96f6a1a67037e7f50f6af3a1e883ce6d6cd606d91340b41e261117118f0`。交付 APK 与构建输出 SHA-256 一致，为 `0AA2639CD09A180F6E340607FCD2436C458E7308864E96045B2376E918BABE76`。
+- 两端包校验值已追加到 `dist/SHA256SUMS.txt`，旧包保留。没有验证真机安装、覆盖升级或实际启动交互。
 
 ## 本次 1.0.35+36 撤销历史同步回退进度
 

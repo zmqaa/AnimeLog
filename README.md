@@ -1,53 +1,33 @@
 # AnimeLog
 
-AnimeLog 是一款面向个人使用的 Android 和 Windows 动漫、漫画记录应用。项目使用 Flutter 构建，界面和业务逻辑共用；记录数据保存在各设备本机的 SQLite 数据库中。
+在 Android 和 Windows 上记录追番、重看和漫画阅读进度。无需注册，记录保存在当前设备，离线也能添加、编辑和查看。
 
-项目起因是把个人记录动漫的习惯从 Notion 延伸成一个可以随手使用的应用。它不需要账号，核心记录可以离线维护；Android 和 Windows 之间不自动同步，可通过 JSON 备份迁移。
+[下载安装包](https://github.com/zmqaa/AnimeLog/releases/latest) · [备份与换机](docs/BACKUP.md) · [版本变化](CHANGELOG.md) · [开发文档](docs/README.md)
 
-当前版本：**1.0.35+36**。发布安装包将在 GitHub Releases 提供；源代码仓库不包含 `dist/` 中的构建产物。
+## 安装与更新
 
-## 功能
+| 平台 | 在 Releases 里选择 | 安装方式 |
+| --- | --- | --- |
+| Android | 文件名以 `-android.apk` 结尾 | 下载到手机后打开安装。升级前先导出备份，使用相同来源的安装包覆盖安装。 |
+| Windows x64 | 文件名以 `-windows-x64.zip` 结尾 | 将整个 ZIP 解压到独立文件夹，运行 `animelog.exe`。保留旁边的 DLL 和 `data` 目录。 |
 
-- 管理动漫和漫画记录，包括状态、观看或阅读进度、评分和备注。
-- 记录单集观看历史、分集备注，并在时间轴和统计页面回顾进度。
-- 支持手动录入，也可查询 Bangumi 作品资料。
-- 可选使用 OpenAI-compatible AI 接口辅助识别动漫标题。候选资料需要用户确认后才会新建记录。
-- 导出与导入 JSON 备份，用于恢复数据或在设备间迁移。
-- Android 与 Windows 共用业务规则，并根据屏幕宽度调整布局。
+Windows 更新时先退出应用，再把新版完整解压到空目录。若使用快捷方式，请确认它指向新版程序。下载页中的 Source code 供开发者使用。默认分支可能包含尚未发布的改动，已发布功能以对应版本的说明为准。
 
-## 数据与联网
+## 第一次使用
 
-- 每个平台的数据保存在本机；应用没有账号、云端数据库或自动同步。
-- 手动记录和浏览本地数据可离线使用。查询作品资料和使用 AI 时需要网络。
-- AI 接口的 API Key 保存在系统安全存储中，不写入应用数据库。
-- 使用 AI 或资料查询时，会向所配置的服务发送完成该请求所需的信息。
+1. 打开「动漫库」或「漫画库」，手动添加一部作品。已有进度可以直接填写，无需补录过去每一天的观看历史。
+2. 看完一集后，用「+1」记录进度。可以在「时间轴」回顾观看日期，在详情页补写分集备注。重看同一部作品时可另建记录，保留上一次的进度和评分。
+3. 漫画可以分别记录读到的卷、话和作品连载状态。用状态、标签或关键词查找收藏。
+4. 在「设置 → 备份与迁移」选择「导出全部数据」，把 JSON 存到设备之外的安全位置。
 
-## 下载
+**设备之间不会自动同步。** 追加导入会跳过已有记录，完整恢复会替换本机的动漫和漫画。两台设备都已有记录时，请先分别导出，再阅读[导入模式说明](docs/BACKUP.md)。
 
-在本项目的 GitHub 页面打开 **Releases**，下载最新的 Android APK 或 Windows x64 ZIP。Windows 版解压后请保留完整目录结构，包括相邻的 DLL 和 `data` 目录。
+## 可选联网功能
 
-## 本地运行与构建
+- **作品资料**　搜索词、条目 ID 和封面请求会发送给相应的数据源。条目、标签、角色等资料来自 [Bangumi](https://bgm.tv/)，使用时请遵守其[版权声明与开发者平台使用协议](https://bgm.tv/about/copyright)。自定义服务也能看到经由它的请求，详见[连接设置](docs/guides/BANGUMI.md)。使用 1.0.44 时，公共图片代理默认开启。若不希望封面地址转交第三方，请在「设置 → Bangumi 数据源」关闭该选项并保存。
+- **AI 辅助录入**　可自行配置兼容 OpenAI 的服务。使用时会向该服务发送输入的标题，候选匹配还可能包含作品简介、作者等资料。选择候选并确认后才会保存。API Key 使用系统安全存储，导出备份时不会包含它。
+- **备份隐私**　导出的 JSON 包含收藏、进度、评分和备注等明文内容，请勿上传至公开仓库或附在公开反馈中。
 
-需要 Flutter stable SDK。构建 Android 版需要 Android SDK；构建 Windows 版需要 Visual Studio 的 **Desktop development with C++** 工作负载。
+## 反馈问题
 
-```powershell
-flutter pub get
-flutter devices
-flutter run -d windows
-```
-
-连接 Android 设备后，可将 `windows` 替换为 `flutter devices` 列出的设备 ID。构建 release 包：
-
-```powershell
-flutter build apk --release
-flutter build windows --release
-```
-
-更多项目结构和设计说明：
-
-- [开发说明](docs/DEVELOPMENT.md)
-- [领域模型](docs/DOMAIN_MODEL.md)
-- [AI 录入流程](docs/AI_INTAKE.md)
-- [备份与迁移](docs/BACKUP.md)
-- [界面说明](docs/UI.md)
-- [优化路线图](docs/OPTIMIZATION_PLAN.md)
+欢迎在 [Issues](https://github.com/zmqaa/AnimeLog/issues) 中说明应用版本、平台、操作步骤、预期和实际结果。请用示例作品复现，截图前遮挡私人备注、密钥和服务地址。

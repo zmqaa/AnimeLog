@@ -44,11 +44,17 @@ void main() {
   setUpAll(() async {
     if (!const bool.fromEnvironment('UI_PREVIEW')) return;
     // Optional Windows preview uses installed fonts rather than test Ahem.
+    final windows = Platform.environment['WINDIR'];
+    final flutter = Platform.environment['FLUTTER_ROOT'];
     for (final entry in {
-      'Microsoft YaHei': 'C:/Windows/Fonts/msyh.ttc',
-      'MaterialIcons': 'D:/dev/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+      if (windows != null) 'Microsoft YaHei': '$windows/Fonts/msyh.ttc',
+      if (flutter != null)
+        'MaterialIcons':
+            '$flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
     }.entries) {
-      final bytes = await File(entry.value).readAsBytes();
+      final file = File(entry.value);
+      if (!await file.exists()) continue;
+      final bytes = await file.readAsBytes();
       await (FontLoader(
         entry.key,
       )..addFont(Future.value(ByteData.sublistView(bytes)))).load();

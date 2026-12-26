@@ -54,3 +54,31 @@ app.*.map.json
 /android/local.properties
 /android/.kotlin/
 /android/build/
+
+# Local collaboration notes and private work files
+/AGENTS.md
+/.local/
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+key.properties
+
+# Local databases, drafts and exported libraries
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+/backups/
+/drafts/
+/*.json
+AnimeLog-*.json
+AnimeTrack-*.json
+*backup*.json
+!test/fixtures/animetrack_v5.json

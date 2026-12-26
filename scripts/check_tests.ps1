@@ -1,11 +1,15 @@
-param([string]$FlutterPath = 'D:\dev\flutter\bin\flutter.bat')
+param([string]$FlutterPath)
 
 $OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
 $ErrorActionPreference = 'Stop'
 $taskRoot = Split-Path -Parent $PSScriptRoot
-if (-not (Test-Path -LiteralPath $FlutterPath -PathType Leaf)) {
+if (-not $FlutterPath) {
+    $FlutterPath = (Get-Command flutter -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+}
+if (-not $FlutterPath -or -not (Test-Path -LiteralPath $FlutterPath -PathType Leaf)) {
     throw '请通过 -FlutterPath 指定本机 Flutter 可执行文件。'
 }
+$FlutterPath = (Resolve-Path -LiteralPath $FlutterPath).Path
 Push-Location -LiteralPath $taskRoot
 try {
     # Fresh runner per file avoids intermittent Windows LiveTest process exits.

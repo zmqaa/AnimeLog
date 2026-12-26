@@ -1,6 +1,6 @@
 # 应用图标
 
-`app_icon.png` 按用户要求直接复制自 `D:/Projects/AnimeTrack/app/icon.png`：512 × 512 的月夜海面像素画。原图 SHA-256 为 `027708a18b6614196d4e4d7f0762da06f91019d61d3d00de6cf146e144bf557d`，没有修改 AnimeTrack 的文件。
+`app_icon.png` 是来自 AnimeTrack 的 512 × 512 像素月夜海面图标，供两个平台生成启动图标。
 
 运行 `./scripts/generate_app_icons.ps1` 可从本目录原图重新生成五种 Android 密度的传统图标和自适应前景，以及包含 16、24、32、48、64、128、256 像素图层的 Windows ICO。脚本只缩放、添加透明安全边距与转换文件格式，不重新绘制原图；Android 自适应背景沿用原图边缘的深蓝色 `#00031C`。
 

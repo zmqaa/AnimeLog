@@ -69,7 +69,7 @@ class PlatformBackupFiles implements BackupFileService {
       fileName: suggestedName,
       bytes: Uint8List.fromList(bytes),
       mimeType: 'application/json',
-      dialogTitle: '导出全部动漫数据',
+      dialogTitle: '导出全部动漫和漫画数据',
     );
     return uri?.toString(); // Android content URI is never treated as a path.
   }

@@ -1,14 +1,12 @@
 # AnimeLog 领域模型与数据结构
 
-版本：独立记录与手动进度，2026-10-10。
+数据库采用 SQLite 和 Drift，当前 schema 为 v4。表定义见 [schema.drift](../lib/data/local/schema.drift)，备份使用独立的[格式版本](BACKUP.md)。
 
-当前状态：六张表、独立记录、总体备注事务、手动进度/历史及 JSON 迁移均已实现。数据库为 v3，迁移保留记录、关系、提交凭据和设置；允许开始日期存在但来源为空，以保留旧数据中的不确定来源，这类日期不被历史纠正覆盖。现已接入分集备注编辑、降低进度时的可选批量历史清理、撤销历史时同步回退进度，以及已有记录只补缺失资料的独立用例；不需要新增表或升级 schema。实际检查见 [实现状态](IMPLEMENTATION_STATUS.md)。
-
-## 1. 第一版模型
+## 1. 动漫记录与作品身份
 
 一条 AnimeRecord 表示一条独立的个人动漫记录。普通记录和二刷、三刷记录均保存自己的进度、评分、备注、日期和历史。
 
-第一版只用一张 anime 表存作品资料和个人字段；Dart 中用 AnimeMetadata 区分作品资料。不单独建立作品库、观看轮次系统或跨记录共享更新机制。相同 sourceProvider + sourceId 可标识同一外部作品，但不能作为个人记录的唯一键。
+anime 表同时保存作品资料和个人字段；Dart 中用 AnimeMetadata 区分作品资料。不单独建立作品库、观看轮次系统或跨记录共享更新机制。相同 sourceProvider + sourceId 可标识同一外部作品，但不能作为个人记录的唯一键。
 
 ## 2. AnimeRecord
 
@@ -34,7 +32,7 @@
 
 同名记录合法，同来源记录合法；一刷与重刷互不修改。用户修改重刷次数时重新生成标签；普通记录移除重刷次数及保留的数字刷标签。
 
-新增草稿前可按来源组合读取已有记录，由纯 Dart 规则建议下一刷；来源不明时确认完整标题身份，未完成的记录不默认触发重刷。次数以最高明确字段 / 旧刷次标签为依据，不从记录条数推断。导入只恢复原次数，具体规则见 AI_INTAKE.md。
+新增草稿前可按来源组合读取已有记录，由纯 Dart 规则建议下一刷；来源不明时确认完整标题身份，未完成的记录不默认触发重刷。次数以最高明确字段 / 旧刷次标签为依据，不从记录条数推断。导入只恢复原次数，具体规则见 [AI 录入](AI_INTAKE.md)。
 
 ## 3. 观看历史与备注
 
@@ -77,7 +75,7 @@ anime_notes 用 uuid、animeUuid、episode（可空）、content、notedOn、cre
 
 ## 5. SQLite 约束
 
-初始表为 anime、watch_history、anime_notes、app_settings、intake_commits，以及 legacy_imports（旧备份去重凭据）。
+业务表包括 anime、manga、watch_history、anime_notes、app_settings、intake_commits，以及 legacy_imports（旧备份去重凭据）。
 
 - anime.uuid、历史 uuid、备注 uuid 建唯一索引。
 - anime 上给 status、updatedAt、title、sourceProvider + sourceId 建普通索引；来源组合不唯一。
@@ -85,9 +83,9 @@ anime_notes 用 uuid、animeUuid、episode（可空）、content、notedOn、cre
 - 每个连接启用 foreign_keys；进度操作、创建凭据和导入使用事务。
 - intake_commits 的 draftId 是主键，animeUuid 为外键；删除记录时级联清理对应凭据。
 - schema 版本使用 Drift schemaVersion / migrationStrategy 与 SQLite user_version，不重复维护另一套版本表。
-- app_settings 只存模型、接口地址和 UI 偏好。API Key 只在安全存储。
+- app_settings 保存模型、接口地址、Bangumi 数据源与界面偏好。API Key 只在安全存储。
 
-所有升级都写显式迁移并验证旧数据库数据保留，不启动时删表重建。缓存与数据库路径放平台适配层，不放领域模型校验代码。
+升级应显式迁移并检查旧数据保留情况，禁止在启动时删表重建。缓存与数据库路径放平台适配层，不放领域模型校验代码。
 
 ## 6. 时间与字段修改
 
@@ -96,3 +94,7 @@ anime_notes 用 uuid、animeUuid、episode（可空）、content、notedOn、cre
 完整表单保存可以把可空字段清成 null；禁止用“新值为空就保留旧值”实现用户编辑。资料补全使用详情页的独立用例：有 Bangumi 来源 ID 时读取同一条目，否则查询候选并由用户选择；预览空缺字段后确认，只写外部资料。标题、已有字段、false 完结值及个人状态、进度、评分、刷次、标签、备注和日期均保留。来源总集数与已有进度、完成状态或保留历史冲突时跳过该字段并提示；预览后记录变化会拒绝提交并要求重新预览。该用例没有 AI Client 或新建 Repository。
 
 本项目不设计同步；没有 deviceId、revision、deletedAt 或 updatedBy。UUID 只解决 JSON 重复导入和跨文件外键映射。
+
+## 7. 漫画记录
+
+漫画使用独立的 manga 表。UUID 标识一条收藏记录，bangumiId 指向可选的外部条目。阅读状态和出版状态分别保存，例如读者可以已追平一部仍在连载的作品。当前卷、当前话可以为零，未知总卷数或总话数保持为空。作者、作画、出版社、连载平台、别名和标签以列表保存。漫画与动漫共同导出，漫画备注保存在漫画记录内。

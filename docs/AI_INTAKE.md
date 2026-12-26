@@ -1,8 +1,6 @@
 # AnimeLog AI 录入规格
 
-版本：单部作品、仅新建，2026-10-10。本规格取代旧版的批量观看意图解析。
-
-当前状态：已接入 OpenAI-compatible 非流式 HTTP、接口设置与测试、系统安全存储 Key、Bangumi 候选与详情、确认后新建，以及取消 / 超时 / 草稿恢复和封面缓存。Windows 原生安全存储与本机 HTTP fixture 页面流程已验证；真实模型服务及 Android 真机检查未完成。仍严格遵循本文件的单部识别、只新建边界。详见 [实现状态](IMPLEMENTATION_STATUS.md)。
+动漫录入每次识别一部作品，候选由使用者确认后新建。编辑已有记录、调整进度和补全已有作品的缺失资料各有独立入口。
 
 ## 1. 输入边界
 
@@ -106,16 +104,12 @@ Controller 状态为 idle → recognizing → searching → choosing → ready �
 
 AI Client 发送 OpenAI-compatible 非流式 chat/completions，请求失败和无效 JSON 都是可恢复错误。API Key 存安全存储，不进入提示词、日志或 JSON 备份。
 
-实际适配器使用用户配置的 base URL 路径，去除尾斜杠后追加 chat/completions，不猜测 /v1。Key 和对应的规范化 endpoint 一起存入安全存储；更换地址不复用旧 Key，跨存储提交失败时也不把新 Key 发送给旧 endpoint。测试连接不保存配置。HTTP 只允许明确填写的 localhost、回环或 IPv4 私有网段；其他地址使用 HTTPS。AI、来源 HTTP 请求均不跟随重定向，不自动重试。
+实际适配器使用用户配置的 base URL 路径，去除尾斜杠后追加 chat/completions，不猜测 /v1。Key 和对应的规范化 endpoint 一起存入安全存储；更换地址不复用旧 Key，跨存储提交失败时也不把新 Key 发送给旧 endpoint。测试连接不保存配置。HTTP 只允许明确填写的 localhost、回环或 IPv4 私有网段；其他地址使用 HTTPS。AI、来源 HTTP 请求均不跟随重定向。官方 Bangumi 搜索超时或返回 404、405 时可回退到旧搜索接口。
 
 来源搜索每种标题最多取 20 个结果，最多两种查询；最多合并 40 个去重的真实候选用于原有推荐判断，候选 AI 仅接收前 20 个。页面最多展示五个候选，推荐置于首位，其余按来源顺序补齐；不足五个时按实际数量展示，不补造候选。搜索后必须手动选择具体候选，再以来源 ID 获取详情并确认。Bangumi 的 eps 表示声明的话数；total_episodes 是包含其他章节的数据库计数，不直接作为个人记录总集数。没有可靠完结日期、时长或形式时保留空值。
 
-AnimeLog 不调用 AnimeTrack 的 /api/anime/quick-record：旧接口会直接写入服务器数据库，行为与本规格不同。也不保留旧请求中的 forceRewatch、stream 或更新结果结构。
+## 8. 漫画候选与服务设置
 
-## 8. 服务预设（2026-10-11）
+漫画按输入标题查询 Bangumi，优先匹配标题、原名与别名。没有唯一匹配时，已配置的 AI 服务可根据输入和候选资料建议一个 ID。候选资料可能包含标题、作者、简介、卷数和话数，详见[请求字段](../lib/core/ai/manga_lookup_prompt.dart)。仍需选择作品并确认草稿。
 
-- DeepSeek：默认 `https://api.deepseek.com`，可选 `deepseek-flash`、`deepseek-v4-pro`。模型与请求参数依据 [官方 Chat Completions 文档](https://api-docs.deepseek.com/api/create-chat-completion/)。这两个模型在已知官方 endpoint 上使用 `thinking: {type: disabled}`，适配现有 20 秒非流式录入请求。
-- Qwen：默认北京 `https://dashscope.aliyuncs.com/compatible-mode/v1`，可选 `qwen-plus`、`qwen-flash`、`qwen3.5-plus`。高级设置可选择新加坡 `dashscope-intl.aliyuncs.com` 或美国弗吉尼亚 `dashscope-us.aliyuncs.com` 的相同兼容路径；Key 和模型权限以所属地域为准。[官方兼容接口说明](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope) 确认这些原有域名仍可使用，无需用户额外填写业务空间 ID。
-- Qwen 列出的模型在已知官方 endpoint 上使用顶层 `enable_thinking: false`；模型和参数依据 [深度思考模型说明](https://help.aliyun.com/zh/model-studio/deep-thinking) 与 [HTTP Chat Completions 参数](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions/)。自定义域名、路径、端口或未列出的模型不附加服务商扩展参数。
-- 预设只是界面辅助，SQLite 仍只保存 base URL 和模型。已有配置读取时保留地址和模型；其他模型可选择「自定义模型」，其他服务可选择「自定义」。加载／切换预设不请求网络或模型列表，默认只填 Key 即可保存。
-- Key 保持系统安全存储与 endpoint 隔离；切换服务或地域、修改 endpoint 会清空未保存的 Key。相同 endpoint 的已保存 Key 可留空保留，连接测试继续不保存配置。这里的官方文档核对不代表已执行真实服务联调。
+内置服务预设可辅助填写地址和模型，也可自定义兼容接口。切换服务地址后请核对模型和密钥。模型权限和可用性由服务提供方决定。

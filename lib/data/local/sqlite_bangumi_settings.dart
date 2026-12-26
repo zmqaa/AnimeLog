@@ -3,7 +3,8 @@ import 'app_database.dart';
 
 class SqliteBangumiSettingsStore {
   static const String _mirrorKey = 'bangumi_mirror';
-  static const String _coverProxyKey = 'bangumi_cover_proxy_fallback';
+  // The legacy switch defaulted to true, so it cannot establish opt-in.
+  static const String _coverProxyKey = 'bangumi_cover_proxy_opt_in';
 
   final AppDatabase db;
   SqliteBangumiSettingsStore(this.db);
@@ -17,7 +18,7 @@ class SqliteBangumiSettingsStore {
     )..where((t) => t.settingKey.equals(_coverProxyKey))).getSingleOrNull();
     return BangumiEndpointConfig(
       mirror: mirrorRow?.value.trim() ?? '',
-      coverProxyFallback: proxyRow == null ? true : proxyRow.value != 'false',
+      coverProxyFallback: proxyRow?.value == 'true',
     );
   }
 

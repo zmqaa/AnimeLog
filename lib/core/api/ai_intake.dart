@@ -20,7 +20,15 @@ enum NetworkFailureKind {
 
 class NetworkFailure implements Exception {
   final NetworkFailureKind kind;
-  const NetworkFailure(this.kind);
+  final int? statusCode;
+  const NetworkFailure(this.kind, {this.statusCode});
+
+  bool get stopsFallback =>
+      kind == NetworkFailureKind.cancelled ||
+      kind == NetworkFailureKind.rateLimited ||
+      statusCode == 401 ||
+      statusCode == 403 ||
+      statusCode == 451;
   @override
   String toString() => switch (kind) {
     NetworkFailureKind.unconfigured => '请先配置接口地址和模型',

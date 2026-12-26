@@ -19,7 +19,7 @@ class BangumiEndpointConfig {
 
   const BangumiEndpointConfig({
     this.mirror = '',
-    this.coverProxyFallback = true,
+    this.coverProxyFallback = false,
   });
 
   String get normalizedMirror => mirror.trim();
@@ -49,14 +49,14 @@ class BangumiEndpointConfig {
         parsed.hasQuery ||
         parsed.hasFragment ||
         parsed.userInfo.isNotEmpty) {
-      throw const FormatException('请输入有效的域名或完整 HTTP(S) 地址，例如 bgm.lat');
+      throw const FormatException('请输入有效的域名或完整 HTTP(S) 地址，例如 example.org');
     }
 
     final host = parsed.host.toLowerCase();
     final isLocalhost = host == 'localhost';
     final isIp = _isIpLiteral(host);
     if (!isLocalhost && !isIp && !host.contains('.')) {
-      throw const FormatException('请输入有效的域名或完整 HTTP(S) 地址，例如 bgm.lat');
+      throw const FormatException('请输入有效的域名或完整 HTTP(S) 地址，例如 example.org');
     }
 
     final cleanPath = _trimTrailingSlashes(parsed.path);
@@ -80,7 +80,7 @@ class BangumiEndpointConfig {
     }
   }
 
-  /// Resolved image host (e.g. `lain.bgm.lat`) when a root or `api.` mirror
+  /// Resolved image host (e.g. `lain.example.org`) when a root or `api.` mirror
   /// domain is configured; returns null for official or custom path proxies.
   String? get mirrorImageHost {
     final raw = normalizedMirror;
@@ -102,24 +102,17 @@ class BangumiEndpointConfig {
   /// Builds an API endpoint URI under [apiBaseUri], preserving any custom path
   /// prefix on [apiBaseUri].
   Uri apiUri(String path, {Map<String, String>? queryParameters}) {
-    final cleanSubpath = path.startsWith('/') ? path.substring(1) : path;
-    final segments = cleanSubpath
-        .split('/')
-        .where((segment) => segment.isNotEmpty)
-        .toList(growable: false);
-    return apiPathSegments(segments, queryParameters: queryParameters);
+    return join(apiBaseUri, path.split('/'), queryParameters: queryParameters);
   }
 
-  /// Builds an API endpoint URI from raw [segments] (properly percent-encoding
-  /// each segment, including `/`), preserving any custom path prefix.
-  Uri apiPathSegments(
+  static Uri join(
+    Uri base,
     List<String> segments, {
     Map<String, String>? queryParameters,
   }) {
-    final base = apiBaseUri;
     final prefix = base.pathSegments.where((segment) => segment.isNotEmpty);
     return base.replace(
-      pathSegments: [...prefix, ...segments],
+      pathSegments: [...prefix, ...segments.where((s) => s.isNotEmpty)],
       queryParameters: queryParameters == null || queryParameters.isEmpty
           ? null
           : queryParameters,
@@ -143,7 +136,7 @@ class BangumiEndpointConfig {
     if ((imageHost != null && host == imageHost) ||
         (_officialImageHosts.contains(host) && uri.scheme == 'http')) {
       return uri
-          .replace(scheme: 'https', host: 'lain.bgm.tv', port: null)
+          .replace(scheme: 'https', host: 'lain.bgm.tv', port: 443)
           .toString();
     }
     return value;
@@ -158,12 +151,16 @@ class BangumiEndpointConfig {
         _officialImageHosts.contains(host) ||
         (imageHost != null && host == imageHost);
 
-    if (imageHost != null && isBangumiImage) {
+    if (imageHost != null &&
+        isBangumiImage &&
+        original.userInfo.isEmpty &&
+        !original.hasQuery &&
+        !original.hasFragment) {
       final api = apiBaseUri;
       final mirrored = original.replace(
         scheme: api.scheme,
         host: imageHost,
-        port: api.hasPort ? api.port : null,
+        port: api.port,
       );
       candidates.add(mirrored);
     }
@@ -172,14 +169,20 @@ class BangumiEndpointConfig {
       candidates.add(original);
     }
 
-    if (coverProxyFallback && _canUseWsrvProxy(original)) {
-      final target = _stripScheme(
-        imageHost != null && host == imageHost
-            ? original.replace(scheme: 'https', host: 'lain.bgm.tv', port: null)
-            : original,
-      );
+    // Never disclose credentials, signed URLs or non-Bangumi hosts to wsrv.
+    if (coverProxyFallback &&
+        _officialImageHosts.contains(host) &&
+        original.scheme == 'https' &&
+        !original.hasPort &&
+        original.userInfo.isEmpty &&
+        !original.hasQuery &&
+        !original.hasFragment &&
+        original.path.startsWith('/pic/cover/')) {
       candidates.add(
-        Uri.https('wsrv.nl', '/', {'url': target, 'output': 'webp'}),
+        Uri.https('wsrv.nl', '/', {
+          'url': '$host${original.path}',
+          'output': 'webp',
+        }),
       );
     }
     return candidates;
@@ -200,24 +203,3 @@ String _trimTrailingSlashes(String path) =>
 
 bool _isIpLiteral(String host) =>
     RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(host) || host.contains(':');
-
-bool _canUseWsrvProxy(Uri uri) {
-  final host = uri.host.toLowerCase();
-  if (host.isEmpty ||
-      host == 'wsrv.nl' ||
-      host == 'images.weserv.nl' ||
-      host == 'localhost' ||
-      host == '127.0.0.1' ||
-      host == '::1' ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.')) {
-    return false;
-  }
-  return ['https', 'http'].contains(uri.scheme);
-}
-
-String _stripScheme(Uri uri) {
-  final authority = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
-  final query = uri.hasQuery ? '?${uri.query}' : '';
-  return '$authority${uri.path}$query';
-}

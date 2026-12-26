@@ -18,6 +18,15 @@ class _SystemProxyHttpOverrides extends HttpOverrides {
     client.findProxy = (uri) {
       final fromEnv = HttpClient.findProxyFromEnvironment(uri);
       if (fromEnv != 'DIRECT') return fromEnv;
+      // DIRECT can mean an explicit exclusion, even with a Windows proxy.
+      final exclusions = Platform.environment['NO_PROXY'] ?? '';
+      for (final raw in exclusions.split(',')) {
+        final rule = raw.trim().toLowerCase();
+        if (rule.isNotEmpty &&
+            (uri.host.endsWith(rule) || '[${uri.host}]' == rule)) {
+          return 'DIRECT';
+        }
+      }
       return _reader.findProxy(uri);
     };
     return client;

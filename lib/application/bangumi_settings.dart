@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/api/ai_intake.dart';
 import '../core/api/bangumi_endpoint.dart';
-import '../data/remote/bangumi_source.dart';
+import '../data/remote/bangumi_api.dart';
 import '../data/remote/json_http.dart';
 
 class BangumiSettings extends ChangeNotifier {
@@ -42,7 +42,7 @@ class BangumiSettings extends ChangeNotifier {
       'GET',
       candidate.apiUri('/v0/subjects/1'),
       scope,
-      headers: BangumiSourceProvider.headers,
+      headers: BangumiApi.headers,
       source: true,
       limit: const Duration(seconds: 12),
     );

@@ -50,7 +50,7 @@ class JsonHttp {
               source
                   ? NetworkFailureKind.source
                   : NetworkFailureKind.invalidResponse,
-          });
+          }, statusCode: response.statusCode);
         }
         final buffer = BytesBuilder(copy: false);
         await for (final chunk in response.stream) {

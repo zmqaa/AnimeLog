@@ -1,6 +1,7 @@
 import '../../core/anime_log_core.dart';
 import '../../core/api/ai_intake.dart';
 import '../../core/api/bangumi_endpoint.dart';
+import 'bangumi_api.dart';
 import 'json_http.dart';
 
 class BangumiSourceProvider implements SourceProvider {
@@ -14,123 +15,39 @@ class BangumiSourceProvider implements SourceProvider {
     this.resolveEndpoint,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
-  static const headers = {
-    'User-Agent':
-        'AnimeLog/AnimeLog/1.0.3 (Android; Windows; local personal client)',
-  };
 
   BangumiEndpointConfig get _endpoint =>
       resolveEndpoint?.call() ?? const BangumiEndpointConfig();
 
-  Uri _endpointUri(String path, {Map<String, String>? queryParameters}) {
-    final fixed = baseUrl;
-    if (fixed != null) {
-      return fixed.resolve(path).replace(queryParameters: queryParameters);
-    }
-    return _endpoint.apiUri(path, queryParameters: queryParameters);
-  }
-
-  Uri _endpointSegments(
-    List<String> segments, {
-    Map<String, String>? queryParameters,
-  }) {
-    final fixed = baseUrl;
-    if (fixed != null) {
-      final prefix = fixed.pathSegments.where((s) => s.isNotEmpty);
-      return fixed.replace(
-        pathSegments: [...prefix, ...segments],
-        queryParameters: queryParameters,
-      );
-    }
-    return _endpoint.apiPathSegments(
-      segments,
-      queryParameters: queryParameters,
-    );
-  }
+  BangumiApi get _api => BangumiApi(transport, baseUrl ?? _endpoint.apiBaseUri);
 
   @override
   Future<List<AnimeTitleCandidate>> search(
     String title,
     RequestScope scope,
   ) async {
-    scope.check();
-    final primaryScope = RequestScope(budget: const Duration(seconds: 6));
-    void cancelPrimary() => primaryScope.cancel();
-    scope.attach(cancelPrimary);
-    try {
-      final response = await transport.json(
-        'POST',
-        _endpointUri(
-          '/v0/search/subjects',
-          queryParameters: const {'limit': '20', 'offset': '0'},
-        ),
-        primaryScope,
-        headers: headers,
-        source: true,
-        limit: const Duration(seconds: 6),
-        body: {
-          'keyword': title,
-          'sort': 'match',
-          'filter': {
-            'type': [2],
-          },
-        },
-      );
-      if (response is Map<String, dynamic> && response['data'] is List) {
-        return _mapCandidates(response['data'] as List);
-      }
-    } on NetworkFailure catch (failure) {
-      if (scope.isCancelled || failure.kind == NetworkFailureKind.cancelled) {
-        scope.check();
-      }
-    } finally {
-      scope.detach(cancelPrimary);
-      primaryScope.cancel();
-    }
-
-    return _legacySearch(title, scope);
-  }
-
-  Future<List<AnimeTitleCandidate>> _legacySearch(
-    String title,
-    RequestScope scope,
-  ) async {
-    final response = await transport.json(
-      'GET',
-      _endpointSegments(
-        ['search', 'subject', title],
-        queryParameters: const {
-          'type': '2',
-          'responseGroup': 'large',
-          'max_results': '20',
-        },
-      ),
-      scope,
-      headers: headers,
-      source: true,
-      limit: const Duration(seconds: 12),
-    );
-    if (response is! Map<String, dynamic>) {
-      throw const NetworkFailure(NetworkFailureKind.source);
-    }
-    final list = response['list'];
-    if (list == null) return const [];
-    if (list is! List) {
-      throw const NetworkFailure(NetworkFailureKind.source);
-    }
-    return _mapCandidates(list);
+    final items = await _api.search(title, scope, type: 2, limit: 20);
+    return _mapCandidates(items);
   }
 
   List<AnimeTitleCandidate> _mapCandidates(List raw) {
     final result = <AnimeTitleCandidate>[];
-    for (final item in raw.take(20)) {
+    final ids = <int>{};
+    for (final item in raw) {
+      if (result.length == 20) break;
       if (item is! Map<String, dynamic> ||
           item['type'] != 2 ||
           item['id'] is! int ||
           item['id'] <= 0) {
         continue;
       }
-      final metadata = mapSubject(item);
+      final AnimeMetadata metadata;
+      try {
+        metadata = mapSubject(item);
+      } on NetworkFailure {
+        continue;
+      }
+      if (!ids.add(item['id'] as int)) continue;
       result.add(
         AnimeTitleCandidate(
           id: item['id'],
@@ -150,9 +67,9 @@ class BangumiSourceProvider implements SourceProvider {
   Future<AnimeMetadata> details(int id, RequestScope scope) async {
     final subjectFuture = transport.json(
       'GET',
-      _endpointUri('/v0/subjects/$id'),
+      _api.uri('/v0/subjects/$id'),
       scope,
-      headers: headers,
+      headers: BangumiApi.headers,
       source: true,
     );
     final castFuture = _fetchCast(id, scope);
@@ -163,6 +80,7 @@ class BangumiSourceProvider implements SourceProvider {
       throw const NetworkFailure(NetworkFailureKind.source);
     }
     final cast = await castFuture;
+    scope.check();
     return mapSubject(response, cast: cast);
   }
 
@@ -173,9 +91,9 @@ class BangumiSourceProvider implements SourceProvider {
     try {
       final response = await transport.json(
         'GET',
-        _endpointUri('/v0/subjects/$id/characters'),
+        _api.uri('/v0/subjects/$id/characters'),
         castScope,
-        headers: headers,
+        headers: BangumiApi.headers,
         source: true,
         limit: const Duration(seconds: 6),
       );

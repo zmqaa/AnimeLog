@@ -35,7 +35,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool loadFailed = false;
 
   late final TextEditingController bangumiMirror;
-  bool coverProxyFallback = true;
+  bool coverProxyFallback = false;
   bool bangumiBusy = false;
   bool bangumiTesting = false;
   String? bangumiMessage;
@@ -115,7 +115,7 @@ class _SettingsPageState extends State<SettingsPage> {
         bangumiMirror.text = service.config.mirror;
         setState(() {
           bangumiMessage = service.config.hasCustomMirror
-              ? '已保存，将优先使用镜像 ${service.config.apiBaseUri}'
+              ? '已保存，当前使用 ${service.config.apiBaseUri}'
               : '已保存，当前使用官方 api.bgm.tv';
         });
       }
@@ -203,7 +203,7 @@ class _SettingsPageState extends State<SettingsPage> {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       bangumiMirror.clear();
-      coverProxyFallback = true;
+      coverProxyFallback = false;
     });
     await _saveBangumi();
   }
@@ -345,12 +345,12 @@ class _SettingsPageState extends State<SettingsPage> {
       preview = failure.message;
       previewError = true;
     }
-    final isDefault = bangumiMirror.text.trim().isEmpty && coverProxyFallback;
+    final isDefault = bangumiMirror.text.trim().isEmpty && !coverProxyFallback;
 
     return SettingsPanel(
       icon: Icons.public_outlined,
       title: 'Bangumi 数据源',
-      subtitle: '直连受限时可填公益镜像或自建反代',
+      subtitle: '默认使用官方 API。自定义服务可看到搜索词和条目 ID，请仅填写自用或获授权的地址。',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -366,7 +366,7 @@ class _SettingsPageState extends State<SettingsPage> {
             }),
             decoration: InputDecoration(
               labelText: '镜像域名或 API 地址（选填）',
-              hintText: '留空使用官方 api.bgm.tv，例如 bgm.lat',
+              hintText: '留空使用官方 api.bgm.tv',
               helperText: preview,
               helperMaxLines: 2,
               helperStyle: previewError
@@ -387,7 +387,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     bangumiMessageIsError = false;
                   }),
             title: const Text('封面直连失败时使用公共图片代理兜底'),
-            subtitle: const Text('通过 wsrv.nl 拉取并缓存到本地，仅用于封面图片，不改动本地记录和备份地址。'),
+            subtitle: const Text(
+              '默认关闭。开启后会将部分 Bangumi 封面地址交给第三方 wsrv.nl 获取，请先确认有权使用。',
+            ),
           ),
           if (bangumiMessage != null) ...[
             const SizedBox(height: 8),

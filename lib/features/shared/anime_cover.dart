@@ -100,16 +100,13 @@ class _AnimeCoverState extends State<AnimeCover> {
                     snapshot.connectionState != ConnectionState.done
                     ? placeholder()
                     : snapshot.data == null
-                    ? remote(cacheWidth: cacheWidth, cacheHeight: cacheHeight)
+                    ? placeholder()
                     : Image.memory(
                         snapshot.data!,
                         fit: BoxFit.cover,
                         cacheWidth: cacheWidth,
                         cacheHeight: cacheHeight,
-                        errorBuilder: (_, _, _) => remote(
-                          cacheWidth: cacheWidth,
-                          cacheHeight: cacheHeight,
-                        ),
+                        errorBuilder: (_, _, _) => placeholder(),
                       ),
               ),
       ),

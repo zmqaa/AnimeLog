@@ -2,6 +2,7 @@ import '../../core/anime_log_core.dart';
 import '../../core/api/ai_intake.dart';
 import '../../core/api/bangumi_endpoint.dart';
 import '../../core/api/manga_intake.dart';
+import 'bangumi_api.dart';
 import 'json_http.dart';
 
 class BangumiMangaSource implements MangaMetadataSource {
@@ -14,137 +15,68 @@ class BangumiMangaSource implements MangaMetadataSource {
   BangumiEndpointConfig get _endpoint =>
       resolveEndpoint?.call() ?? const BangumiEndpointConfig();
 
-  Uri _endpointUri(String path, {Map<String, String>? queryParameters}) {
-    final fixed = baseUrl;
-    if (fixed != null) {
-      return fixed.resolve(path).replace(queryParameters: queryParameters);
-    }
-    return _endpoint.apiUri(path, queryParameters: queryParameters);
-  }
-
-  Uri _endpointSegments(
-    List<String> segments, {
-    Map<String, String>? queryParameters,
-  }) {
-    final fixed = baseUrl;
-    if (fixed != null) {
-      final prefix = fixed.pathSegments.where((s) => s.isNotEmpty);
-      return fixed.replace(
-        pathSegments: [...prefix, ...segments],
-        queryParameters: queryParameters,
-      );
-    }
-    return _endpoint.apiPathSegments(
-      segments,
-      queryParameters: queryParameters,
-    );
-  }
-
-  static const headers = {
-    'User-Agent':
-        'AnimeLog/AnimeLog/1.0.3 (Android; Windows; local personal client)',
-  };
+  BangumiApi get _api => BangumiApi(transport, baseUrl ?? _endpoint.apiBaseUri);
 
   @override
   Future<List<MangaMetadataCandidate>> search(
     String title,
     RequestScope scope,
   ) async {
+    final api = _api;
+    final rawList = await api.search(title, scope, type: 1, limit: 10);
+    // Keep usable search results even when optional details are unavailable.
+    final candidates = <MangaMetadataCandidate>[];
+    final ids = <int>{};
+    for (final item in rawList) {
+      if (item is! Map<String, dynamic> || item['type'] != 1) continue;
+      try {
+        final candidate = mapSubject(item, detailLoaded: false);
+        if (ids.add(candidate.id)) candidates.add(candidate);
+        if (candidates.length == 10) break;
+      } on NetworkFailure {
+        // A malformed hit should not hide the other matches.
+      }
+    }
     scope.check();
-    List? rawList;
-    final primaryScope = RequestScope(budget: const Duration(seconds: 6));
-    void cancelPrimary() => primaryScope.cancel();
-    scope.attach(cancelPrimary);
-    try {
-      final response = await transport.json(
-        'POST',
-        _endpointUri(
-          '/v0/search/subjects',
-          queryParameters: const {'limit': '10', 'offset': '0'},
-        ),
-        primaryScope,
-        headers: headers,
-        source: true,
-        limit: const Duration(seconds: 6),
-        body: {
-          'keyword': title,
-          'sort': 'match',
-          'filter': {
-            'type': [1],
-          },
-        },
-      );
-      if (response is Map<String, dynamic> && response['data'] is List) {
-        rawList = response['data'] as List;
-      }
-    } on NetworkFailure catch (failure) {
-      if (scope.isCancelled || failure.kind == NetworkFailureKind.cancelled) {
-        scope.check();
-      }
-    } finally {
-      scope.detach(cancelPrimary);
-      primaryScope.cancel();
-    }
+    if (candidates.isEmpty) return const [];
 
-    if (rawList == null) {
-      final response = await transport.json(
-        'GET',
-        _endpointSegments(
-          ['search', 'subject', title],
-          queryParameters: const {
-            'type': '1',
-            'responseGroup': 'large',
-            'max_results': '10',
-          },
-        ),
-        scope,
-        headers: headers,
-        source: true,
-        limit: const Duration(seconds: 12),
-      );
-      if (response is! Map<String, dynamic>) {
-        throw const NetworkFailure(NetworkFailureKind.source);
-      }
-      final list = response['list'];
-      if (list == null) return const [];
-      if (list is! List) {
-        throw const NetworkFailure(NetworkFailureKind.source);
-      }
-      rawList = list;
-    }
-
-    final subjects = rawList
-        .whereType<Map<String, dynamic>>()
-        .where((item) => item['type'] == 1 && item['id'] is int)
-        .where((item) => (item['id'] as int) > 0)
-        .take(10)
-        .toList(growable: false);
-    if (subjects.isEmpty) return const [];
-
-    final details = await Future.wait(
-      subjects.take(5).map((subject) async {
+    final details = RequestScope(budget: const Duration(seconds: 6));
+    void stop() => details.cancel();
+    scope.attach(stop);
+    var next = 0;
+    Future<void> enrich() async {
+      while (!details.isCancelled && next < candidates.length && next < 5) {
+        final index = next++;
         try {
-          return await _details(subject['id'] as int, scope);
+          scope.check();
+          final subject = await _details(api, candidates[index].id, details);
+          candidates[index] = mapSubject(subject, detailLoaded: true);
         } on NetworkFailure catch (failure) {
-          if (failure.kind == NetworkFailureKind.cancelled) rethrow;
-          return null;
+          if (failure.stopsFallback) stop();
         }
-      }),
-    );
-    return [
-      for (var index = 0; index < subjects.length; index++)
-        details.length > index && details[index] != null
-            ? mapSubject(details[index]!, detailLoaded: true)
-            : mapSubject(subjects[index], detailLoaded: false),
-    ];
+      }
+    }
+
+    try {
+      await Future.wait([enrich(), enrich()]);
+      scope.check();
+      return candidates;
+    } finally {
+      scope.detach(stop);
+      stop();
+    }
   }
 
-  Future<Map<String, dynamic>?> _details(int id, RequestScope scope) async {
+  Future<Map<String, dynamic>> _details(
+    BangumiApi api,
+    int id,
+    RequestScope scope,
+  ) async {
     final response = await transport.json(
       'GET',
-      _endpointUri('/v0/subjects/$id'),
+      api.uri('/v0/subjects/$id'),
       scope,
-      headers: headers,
+      headers: BangumiApi.headers,
       source: true,
     );
     if (response is! Map<String, dynamic> ||

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../core/api/ai_intake.dart';
 import '../../core/api/bangumi_endpoint.dart';
+import '../remote/bangumi_api.dart';
 import '../remote/json_http.dart';
 
 class FileCoverCache implements CoverStore {
@@ -60,12 +61,15 @@ class FileCoverCache implements CoverStore {
     final endpoint = resolveEndpoint?.call() ?? const BangumiEndpointConfig();
     final candidates = endpoint.coverCandidateUris(uri);
     for (final candidate in candidates) {
+      if (resolveEndpoint != null && resolveEndpoint!() != endpoint) {
+        return null;
+      }
       try {
         final data = await transport.bytes(
           'GET',
           candidate,
           RequestScope(budget: const Duration(seconds: 8)),
-          headers: const {'Accept': 'image/*'},
+          headers: const {...BangumiApi.headers, 'Accept': 'image/*'},
           maxBytes: maxImageBytes,
           limit: const Duration(seconds: 8),
         );
@@ -84,6 +88,8 @@ class FileCoverCache implements CoverStore {
           /* Display downloaded bytes even when caching fails. */
         }
         return data;
+      } on NetworkFailure catch (failure) {
+        if (failure.stopsFallback) return null;
       } catch (_) {
         /* Try next candidate URL (e.g. direct or public image proxy). */
       }

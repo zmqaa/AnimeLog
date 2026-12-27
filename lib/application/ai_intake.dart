@@ -21,6 +21,25 @@ class AiIntake {
   final SourceProvider source;
   AiIntake(this.settings, this.source);
 
+  Future<IntakeRecognition> searchBangumi(
+    String input,
+    RequestScope scope,
+  ) async {
+    final query = input.trim();
+    if (query.isEmpty || query.length > 200) {
+      throw const FormatException('请填写一部作品名称（最多 200 字符）');
+    }
+    scope.check();
+    final matches = await source.search(query, scope);
+    scope.check();
+    final ids = <int>{};
+    return IntakeRecognition(
+      ParsedAnimeTitleIntent(animeTitle: query),
+      matches.where((item) => ids.add(item.id)).take(5).toList(),
+      null,
+    );
+  }
+
   Future<IntakeRecognition> recognize(
     String input,
     RequestScope scope, {

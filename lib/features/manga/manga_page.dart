@@ -6,11 +6,11 @@ import '../../application/manga_intake.dart';
 import '../../core/api/ai_intake.dart';
 import '../../core/api/manga_repository.dart';
 import '../../core/anime_log_core.dart';
+import '../shared/anime_cover.dart';
 import '../shared/app_theme.dart';
 import '../shared/collection_card.dart';
 import '../shared/collection_sidebar.dart';
 import '../shared/page_state.dart';
-import '../shared/pagination.dart';
 import '../shared/date_input.dart';
 import '../shared/form_controls.dart';
 import 'manga_detail_page.dart';
@@ -20,12 +20,14 @@ class MangaPage extends StatefulWidget {
   final MangaRepository repository;
   final CoverStore? covers;
   final MangaIntake? intake;
+  final ValueChanged<List<MangaRecord>>? onReadingChanged;
 
   const MangaPage({
     super.key,
     required this.repository,
     this.covers,
     this.intake,
+    this.onReadingChanged,
   });
 
   @override
@@ -41,10 +43,11 @@ class _MangaPageState extends State<MangaPage> {
   String? tagFilter;
   bool loading = true;
   CollectionView collectionView = CollectionView.posters;
+  bool? statsVisible;
   Object? error;
   final search = TextEditingController();
   final scroll = ScrollController();
-  int page = 0;
+  int pageOffset = 0;
 
   @override
   void initState() {
@@ -59,13 +62,28 @@ class _MangaPageState extends State<MangaPage> {
         setState(() {
           records = value;
           _visibleCache = null;
-          page = boundedPage(page, visible.length, collectionPageSize);
+          pageOffset = visible.isEmpty
+              ? 0
+              : pageOffset.clamp(0, visible.length - 1);
           loading = false;
           error = null;
         });
+        if (widget.onReadingChanged != null) {
+          final reading =
+              value
+                  .where(
+                    (m) =>
+                        m.status == MangaReadingStatus.reading ||
+                        m.status == MangaReadingStatus.caughtUp,
+                  )
+                  .toList()
+                ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+          widget.onReadingChanged!(reading);
+        }
       },
       onError: (Object failure) {
         if (!mounted) return;
+        widget.onReadingChanged?.call(const []);
         setState(() {
           loading = false;
           error = failure;
@@ -170,9 +188,11 @@ class _MangaPageState extends State<MangaPage> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('取消'),
           ),
-          FilledButton(
+          FilledButton.icon(
+            style: destructiveActionStyle(context),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
+            icon: const Icon(Icons.delete_outline_rounded),
+            label: const Text('删除'),
           ),
         ],
       ),
@@ -193,7 +213,7 @@ class _MangaPageState extends State<MangaPage> {
     setState(() {
       tagFilter = value;
       _visibleCache = null;
-      page = 0;
+      pageOffset = 0;
     });
   }
 
@@ -242,10 +262,13 @@ class _MangaPageState extends State<MangaPage> {
   Widget build(BuildContext context) => Scaffold(
     body: LayoutBuilder(
       builder: (context, size) {
-        final inset = size.maxWidth < 600 ? 20.0 : 32.0;
-        final showSidebar =
+        final padding = collectionInsets(size);
+        final inset = padding.left;
+        final docked =
             size.maxWidth >= 1180 &&
             MediaQuery.textScalerOf(context).scale(1) <= 1.4;
+        final showStats = statsVisible ?? docked;
+        final showSidebar = docked && showStats;
         final statusCounts = {
           for (final status in MangaReadingStatus.values) status: 0,
         };
@@ -261,50 +284,97 @@ class _MangaPageState extends State<MangaPage> {
           }
         }
         final results = visible;
-        final pageRecords = results
-            .skip(page * collectionPageSize)
-            .take(collectionPageSize)
-            .toList();
+        final contentWidth =
+            size.maxWidth - (showSidebar ? 360 : 0) - inset * 2;
+        final wideHeader =
+            contentWidth >= 1000 &&
+            MediaQuery.textScalerOf(context).scale(14) <= 15;
+        final mobile = usesMobileLayout(context);
+        final addButton = mobile
+            ? IconButton.filled(
+                tooltip: '添加漫画',
+                icon: const Icon(Icons.add_rounded),
+                onPressed: () => _edit(),
+              )
+            : FilledButton.icon(
+                onPressed: () => _edit(),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('添加漫画'),
+              );
+        final toolbar = Wrap(
+          spacing: mobile ? 4 : 20,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              query.isEmpty && filter == null && tagFilter == null
+                  ? '全部漫画'
+                  : '找到 ${visible.length} 条记录',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            CollectionViewPicker(
+              key: const Key('manga-view'),
+              selected: collectionView,
+              onChanged: (value) => setState(() => collectionView = value),
+            ),
+            IconButton(
+              tooltip: showStats ? '收起统计与标签' : '统计与标签筛选',
+              isSelected: showStats,
+              icon: const Icon(Icons.tune_rounded),
+              selectedIcon: Icon(
+                Icons.tune_rounded,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              onPressed: () => setState(() => statsVisible = !showStats),
+            ),
+          ],
+        );
         final content = CustomScrollView(
           primary: false,
           controller: scroll,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(inset, 20, inset, 0),
+              padding: padding.copyWith(bottom: 0),
               sliver: SliverToBoxAdapter(
-                child: PageHeading(
-                  compact: true,
-                  title: '我的漫画库',
-                  subtitle: '已收藏 ${records.length} 条记录 · 把阅读留在日常里。',
-                  action: FilledButton(
-                    onPressed: () => _edit(),
-                    child: const Text('添加漫画'),
-                  ),
-                ),
+                child: mobile
+                    ? MobileHeading(
+                        title: '漫画库',
+                        subtitle: '已记录进度 $withProgress 部 · 连载中 $ongoing 部',
+                        action: addButton,
+                      )
+                    : PageHeading(
+                        compact: true,
+                        title: '我的漫画库',
+                        subtitle: '已记录进度 $withProgress 部 · 连载中 $ongoing 部',
+                        action: wideHeader
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  toolbar,
+                                  const SizedBox(width: 24),
+                                  addButton,
+                                ],
+                              )
+                            : addButton,
+                      ),
               ),
             ),
             SliverPadding(
               padding: EdgeInsets.symmetric(horizontal: inset),
               sliver: SliverToBoxAdapter(
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 14),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surface,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                    ),
-                  ),
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: mobile ? 0 : 14),
                   child: CollectionFilters(
                     search: TextField(
                       controller: search,
                       onChanged: (value) => setState(() {
                         query = value;
                         _visibleCache = null;
-                        page = 0;
+                        pageOffset = 0;
                       }),
                       decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search_rounded),
                         hintText: '搜索标题、别名、标签或作者',
                         suffixIcon: query.isEmpty
                             ? null
@@ -316,7 +386,7 @@ class _MangaPageState extends State<MangaPage> {
                                   setState(() {
                                     query = '';
                                     _visibleCache = null;
-                                    page = 0;
+                                    pageOffset = 0;
                                   });
                                 },
                               ),
@@ -335,7 +405,7 @@ class _MangaPageState extends State<MangaPage> {
                             onSelected: (_) => setState(() {
                               filter = null;
                               _visibleCache = null;
-                              page = 0;
+                              pageOffset = 0;
                             }),
                           ),
                           for (final status in MangaReadingStatus.values)
@@ -348,7 +418,7 @@ class _MangaPageState extends State<MangaPage> {
                               onSelected: (_) => setState(() {
                                 filter = status;
                                 _visibleCache = null;
-                                page = 0;
+                                pageOffset = 0;
                               }),
                             ),
                           if (tagFilter != null)
@@ -366,30 +436,22 @@ class _MangaPageState extends State<MangaPage> {
                 ),
               ),
             ),
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
-              sliver: SliverToBoxAdapter(
-                child: Wrap(
-                  spacing: 20,
-                  runSpacing: 10,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      query.isEmpty && filter == null && tagFilter == null
-                          ? '全部漫画'
-                          : '找到 ${visible.length} 条记录',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    CollectionViewPicker(
-                      key: const Key('manga-view'),
-                      selected: collectionView,
-                      onChanged: (value) =>
-                          setState(() => collectionView = value),
-                    ),
-                  ],
+            if (!wideHeader)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(inset, 0, inset, 8),
+                sliver: SliverToBoxAdapter(child: toolbar),
+              ),
+            if (showStats && !docked)
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: inset),
+                sliver: SliverToBoxAdapter(
+                  child: _librarySidebar(
+                    statusCounts: statusCounts,
+                    withProgress: withProgress,
+                    ongoing: ongoing,
+                  ),
                 ),
               ),
-            ),
             if (loading)
               const SliverFillRemaining(
                 hasScrollBody: false,
@@ -415,62 +477,18 @@ class _MangaPageState extends State<MangaPage> {
               )
             else if (visible.isEmpty)
               SliverFillRemaining(hasScrollBody: false, child: _emptyState())
-            else if (collectionView == CollectionView.list)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset, 0, inset, 16),
-                sliver: SliverList.builder(
-                  itemCount: pageRecords.length,
-                  itemBuilder: (context, index) =>
-                      _listCard(pageRecords[index]),
-                ),
-              )
             else
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset, 0, inset, 16),
-                sliver: SliverLayoutBuilder(
-                  builder: (context, constraints) {
-                    final columns = collectionColumns(
-                      context,
-                      constraints.crossAxisExtent,
-                    );
-                    final cardHeight = collectionCardHeight(
-                      context,
-                      constraints,
-                      columns,
-                    );
-                    return SliverList.builder(
-                      itemCount: (pageRecords.length / columns).ceil(),
-                      itemBuilder: (context, row) => Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (var column = 0; column < columns; column++) ...[
-                            if (column > 0)
-                              const SizedBox(width: collectionCardSpacing),
-                            Expanded(
-                              child: row * columns + column < pageRecords.length
-                                  ? _card(
-                                      pageRecords[row * columns + column],
-                                      height: cardHeight,
-                                    )
-                                  : const SizedBox.shrink(),
-                            ),
-                          ],
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            if (!loading && error == null && results.isNotEmpty)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset, 0, inset, 16),
-                sliver: SliverToBoxAdapter(
-                  child: PaginationControls(
-                    total: results.length,
-                    page: page,
-                    onChanged: _changePage,
-                    alignEnd: true,
-                  ),
+                padding: EdgeInsets.symmetric(horizontal: inset),
+                sliver: CollectionPageSliver(
+                  view: collectionView,
+                  total: results.length,
+                  offset: pageOffset,
+                  onOffsetChanged: _changePage,
+                  itemBuilder: (context, index) =>
+                      collectionView == CollectionView.list
+                      ? _listCard(results[index])
+                      : _card(results[index]),
                 ),
               ),
           ],
@@ -478,7 +496,10 @@ class _MangaPageState extends State<MangaPage> {
         final noScrollbars = ScrollConfiguration.of(context)
             .copyWith(scrollbars: false);
         if (!showSidebar) {
-          return ScrollConfiguration(behavior: noScrollbars, child: content);
+          return ScrollConfiguration(
+            behavior: noScrollbars,
+            child: ScrollToTop(child: content),
+          );
         }
         return ScrollConfiguration(
           behavior: noScrollbars,
@@ -490,7 +511,7 @@ class _MangaPageState extends State<MangaPage> {
               SizedBox(
                 width: 340,
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(0, 28, 32, 24),
+                  padding: padding.copyWith(left: 0),
                   child: _librarySidebar(
                     statusCounts: statusCounts,
                     withProgress: withProgress,
@@ -505,10 +526,8 @@ class _MangaPageState extends State<MangaPage> {
     ),
   );
 
-  void _changePage(int value) {
-    setState(
-      () => page = boundedPage(value, visible.length, collectionPageSize),
-    );
+  void _changePage(int offset) {
+    setState(() => pageOffset = offset);
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
@@ -525,14 +544,14 @@ class _MangaPageState extends State<MangaPage> {
                 filter = null;
                 tagFilter = null;
                 _visibleCache = null;
-                page = 0;
+                pageOffset = 0;
               });
             },
             child: const Text('清除搜索与筛选'),
           ),
   );
 
-  Widget _card(MangaRecord manga, {double? height}) {
+  Widget _card(MangaRecord manga) {
     final progress = _progress(manga);
     final useChapters =
         manga.currentChapter != null &&
@@ -543,7 +562,6 @@ class _MangaPageState extends State<MangaPage> {
     final actionHeight = collectionActionHeight(context);
     return CollectionCard(
       key: ValueKey(manga.uuid),
-      height: height,
       title: manga.title,
       subtitle:
           manga.originalTitle ??
@@ -551,35 +569,33 @@ class _MangaPageState extends State<MangaPage> {
       summary: manga.summary,
       coverUrl: manga.coverUrl,
       covers: widget.covers,
-      status: manga.status.label,
-      publicationLabel:
-          manga.publicationStatus == MangaPublicationStatus.unknown
-          ? null
-          : manga.publicationStatus.label,
       onTap: () => _openDetails(manga),
       progress: CollectionProgress(
-        label: '阅读进度',
+        label: [
+          manga.status.label,
+          if (manga.publicationStatus != MangaPublicationStatus.unknown)
+            manga.publicationStatus.label,
+        ].join(' · '),
         value: progress.isEmpty ? '尚未记录' : progress,
         fraction: current != null && total != null && total > 0
             ? current / total
             : null,
       ),
       actions: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Expanded(
-            child: OutlinedButton(
+          Flexible(
+            child: TextButton.icon(
               onPressed: () => _edit(manga),
-              style: OutlinedButton.styleFrom(
+              style: TextButton.styleFrom(
                 minimumSize: Size(0, actionHeight),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                textStyle: Theme.of(context).textTheme.labelMedium
-                    ?.copyWith(fontSize: 11, fontWeight: FontWeight.w700),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                visualDensity: VisualDensity.standard,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle: Theme.of(context).textTheme.labelMedium,
               ),
-              child: const Text('编辑记录'),
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('编辑记录'),
             ),
           ),
           const SizedBox(width: 8),
@@ -619,6 +635,8 @@ class _MangaPageState extends State<MangaPage> {
         Expanded(
           child: Text(
             _progress(manga).isEmpty ? '尚未记录阅读进度' : _progress(manga),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelMedium,
           ),
         ),
@@ -637,31 +655,140 @@ class _MangaPageState extends State<MangaPage> {
     ),
   );
 
-  String _progress(MangaRecord manga) {
-    final volume = manga.currentVolume == null && manga.totalVolumes == null
-        ? null
-        : '卷 ${manga.currentVolume ?? '?'} / ${manga.totalVolumes ?? '?'}';
-    final chapter = manga.currentChapter == null && manga.totalChapters == null
-        ? null
-        : '话 ${manga.currentChapter ?? '?'} / ${manga.totalChapters ?? '?'}';
-    return [?volume, ?chapter].join(' · ');
-  }
+  Future<void> _openDetails(MangaRecord manga) =>
+      _showManga(context, manga, widget.repository, widget.covers);
+}
 
-  Future<void> _openDetails(MangaRecord manga) async {
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        allowSnapshotting: false,
-        builder: (_) => MangaDetailPage(
-          uuid: manga.uuid,
-          repository: widget.repository,
-          covers: widget.covers,
-          editor: (context, record) => showFormPanel<MangaDraft>(
-            context: context,
-            builder: (_) => MangaEditorDialog(record: record),
-          ),
+String _progress(MangaRecord manga) {
+  final volume = manga.currentVolume == null && manga.totalVolumes == null
+      ? null
+      : '卷 ${manga.currentVolume ?? '?'} / ${manga.totalVolumes ?? '?'}';
+  final chapter = manga.currentChapter == null && manga.totalChapters == null
+      ? null
+      : '话 ${manga.currentChapter ?? '?'} / ${manga.totalChapters ?? '?'}';
+  return [?volume, ?chapter].join(' · ');
+}
+
+Future<void> _showManga(
+  BuildContext context,
+  MangaRecord manga,
+  MangaRepository repository,
+  CoverStore? covers,
+) async {
+  await Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      allowSnapshotting: false,
+      builder: (_) => MangaDetailPage(
+        uuid: manga.uuid,
+        repository: repository,
+        covers: covers,
+        editor: (context, record) => showFormPanel<MangaDraft>(
+          context: context,
+          builder: (_) => MangaEditorDialog(record: record),
         ),
       ),
+    ),
+  );
+}
+
+class ReadingShelf extends StatelessWidget {
+  final List<MangaRecord> records;
+  final MangaRepository repository;
+  final CoverStore? covers;
+  final VoidCallback onLibrary;
+  final bool compact;
+  final int rows;
+  const ReadingShelf({
+    this.compact = false,
+    this.rows = 1,
+    super.key,
+    required this.records,
+    required this.repository,
+    required this.onLibrary,
+    this.covers,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (records.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('最近阅读', style: theme.textTheme.titleLarge)),
+            TextButton(onPressed: onLibrary, child: const Text('打开漫画库')),
+          ],
+        ),
+        SizedBox(height: compact ? 2 : 8),
+        LayoutBuilder(
+          builder: (context, size) {
+            final minimum = MediaQuery.textScalerOf(context)
+                .scale(compact ? 225 : 280);
+            final columns = ((size.maxWidth + 12) / (minimum + 12))
+                .floor()
+                .clamp(1, records.length);
+            final width = (size.maxWidth - (columns - 1) * 12) / columns;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final manga in records.take(columns * rows))
+                  SizedBox(
+                    width: width,
+                    child: Card(
+                      margin: EdgeInsets.zero,
+                      child: InkWell(
+                        onTap: () =>
+                            _showManga(context, manga, repository, covers),
+                        child: Padding(
+                          padding: EdgeInsets.all(compact ? 8 : 12),
+                          child: Row(
+                            children: [
+                              AnimeCover(
+                                url: manga.coverUrl,
+                                width: compact ? 42 : 60,
+                                height: compact ? 60 : 84,
+                                store: covers,
+                                title: manga.title,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      manga.title,
+                                      maxLines: compact ? 1 : 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleMedium,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      _progress(manga).isEmpty
+                                          ? manga.status.label
+                                          : _progress(manga),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+        SizedBox(height: compact ? 10 : 16),
+      ],
     );
   }
 }

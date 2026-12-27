@@ -12,8 +12,9 @@ import '../library/library_controller.dart';
 import 'detail_controller.dart';
 import '../../core/api/ai_intake.dart';
 import '../../core/api/library_repository.dart';
-import '../shared/anime_cover.dart';
+import '../shared/detail_layout.dart';
 import '../shared/app_theme.dart';
+import '../shared/app_segments.dart';
 import '../shared/page_state.dart';
 import 'episode_note_dialog.dart';
 import '../../application/metadata_completion.dart';
@@ -38,6 +39,7 @@ class DetailPage extends StatefulWidget {
 class _DetailPageState extends State<DetailPage> {
   late final c = DetailController(widget.uuid, widget.useCases.records);
   int noteLimit = 3;
+  int section = 0;
   int historyLimit = 8;
   @override
   void initState() {
@@ -97,10 +99,12 @@ class _DetailPageState extends State<DetailPage> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('取消'),
           ),
-          FilledButton(
+          FilledButton.icon(
+            style: destructiveActionStyle(context),
             key: const Key('confirm-delete-note'),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除备注'),
+            icon: const Icon(Icons.delete_outline_rounded),
+            label: const Text('删除备注'),
           ),
         ],
       ),
@@ -159,9 +163,11 @@ class _DetailPageState extends State<DetailPage> {
               onPressed: () => Navigator.pop(context, false),
               child: const Text('取消'),
             ),
-            FilledButton(
+            FilledButton.icon(
+              style: destructiveActionStyle(context),
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('确认删除'),
+              icon: const Icon(Icons.delete_outline_rounded),
+              label: const Text('确认删除'),
             ),
           ],
         ),
@@ -248,9 +254,11 @@ class _DetailPageState extends State<DetailPage> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('取消'),
           ),
-          FilledButton(
+          FilledButton.icon(
+            style: destructiveActionStyle(context),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('确认撤销'),
+            icon: const Icon(Icons.undo_rounded),
+            label: const Text('确认撤销'),
           ),
         ],
       ),
@@ -268,7 +276,44 @@ class _DetailPageState extends State<DetailPage> {
     builder: (context, _) {
       final record = c.record;
       return Scaffold(
-        appBar: AppBar(title: const Text('动漫详情')),
+        appBar: AppBar(
+          title: const Text('动漫详情'),
+          actions: [
+            if (record != null && !c.loading && c.error == null) ...[
+              TextButton.icon(
+                key: const Key('edit-record'),
+                onPressed: c.busy ? null : _edit,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('编辑记录'),
+              ),
+              PopupMenuButton<String>(
+                enabled: !c.busy,
+                tooltip: '更多操作',
+                onSelected: (action) {
+                  if (action == 'complete') _completeMetadata();
+                  if (action == 'delete') _delete();
+                },
+                itemBuilder: (context) => [
+                  if (widget.metadataCompletion != null)
+                    const PopupMenuItem(
+                      key: Key('complete-metadata'),
+                      value: 'complete',
+                      child: Text('补全资料'),
+                    ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text(
+                      '删除记录',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
         body: c.loading
             ? const PageStatePanel(title: '正在读取作品资料', loading: true)
             : c.error != null
@@ -292,7 +337,7 @@ class _DetailPageState extends State<DetailPage> {
             : SafeArea(
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1600),
+                    constraints: const BoxConstraints(maxWidth: 1180),
                     child: SingleChildScrollView(
                       padding: EdgeInsets.all(
                         MediaQuery.sizeOf(context).width < 600 ? 16 : 32,
@@ -306,296 +351,234 @@ class _DetailPageState extends State<DetailPage> {
     },
   );
 
-  Widget _content(AnimeRecord record) => LayoutBuilder(
-    builder: (context, size) {
-      final wide =
-          size.maxWidth >= 1100 &&
-          MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-      final main = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _overview(record, compact: !wide),
-          if (!wide) _coverStats(record),
-          _bodyColumns(record),
-        ],
-      );
-      if (!wide) return main;
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: (size.maxWidth * .25).clamp(260.0, 400.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [_coverPanel(record), _coverStats(record)],
-            ),
-          ),
-          const SizedBox(width: 24),
-          Expanded(child: main),
-        ],
-      );
-    },
-  );
-
-  Widget _coverPanel(AnimeRecord record) => Card(
-    child: Column(
+  Widget _content(AnimeRecord record) {
+    final theme = Theme.of(context);
+    final meta = record.metadata;
+    final tabs = [
+      ('作品资料', Icons.info_outline_rounded),
+      ('观看历史（${c.events.length}）', Icons.history_rounded),
+      ('个人备注', Icons.edit_note_rounded),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         LayoutBuilder(
-          builder: (context, size) => AnimeCover(
-            title: record.metadata.title,
-            url: record.metadata.coverUrl,
-            store: widget.covers,
-            width: size.maxWidth,
-            height: size.maxWidth * 1.5,
-            borderRadius: BorderRadius.zero,
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primaryContainer,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              statusLabel(record.status),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onPrimaryContainer,
-                fontWeight: FontWeight.w600,
+          builder: (context, size) {
+            final wide =
+                size.maxWidth >= 690 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 20;
+            final poster = SizedBox(
+              width: wide
+                  ? (size.maxWidth * .27).clamp(190.0, 248.0)
+                  : (size.maxWidth * .28).clamp(62.0, 124.0),
+              child: DetailPoster(
+                title: meta.title,
+                url: meta.coverUrl,
+                covers: widget.covers,
               ),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _coverStats(AnimeRecord record) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: _metrics([
-        _metric('评分', record.score?.toString() ?? '未评分'),
-        _metric('总集数', record.metadata.totalEpisodes?.toString() ?? '未知'),
-        _metric(
-          '单集时长',
-          record.metadata.durationMinutes == null
-              ? '未知'
-              : '${record.metadata.durationMinutes} 分钟',
-        ),
-      ], minimum: 76),
-    ),
-  );
-
-  Widget _overview(AnimeRecord record, {required bool compact}) => SectionCard(
-    title: '作品概览',
-    children: [
-      LayoutBuilder(
-        builder: (context, size) {
-          final title = Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (compact) ...[
-                AnimeCover(
-                  title: record.metadata.title,
-                  url: record.metadata.coverUrl,
-                  store: widget.covers,
-                  width: 88,
-                  height: 132,
-                ),
-                const SizedBox(width: 16),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            );
+            final heading = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
                   children: [
-                    Text(
-                      record.metadata.title,
-                      style: Theme.of(context).textTheme.headlineMedium,
+                    RecordBadge(label: statusLabel(record.status)),
+                    if (record.rewatchCount != null)
+                      RecordBadge(label: '第 ${record.rewatchCount} 刷'),
+                    RecordBadge(
+                      label: record.score == null
+                          ? '未评分'
+                          : '评分 ${record.score}',
                     ),
-                    if (record.metadata.originalTitle != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        record.metadata.originalTitle!,
-                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
                   ],
                 ),
-              ),
-            ],
-          );
-          final actions = Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (widget.metadataCompletion != null)
-                OutlinedButton(
-                  key: const Key('complete-metadata'),
-                  onPressed: c.busy ? null : _completeMetadata,
-                  child: const Text('补全资料'),
+                const SizedBox(height: 12),
+                SelectableText(
+                  meta.title,
+                  style: wide
+                      ? theme.textTheme.headlineMedium
+                      : theme.textTheme.titleLarge,
                 ),
-              OutlinedButton(
-                onPressed: c.busy ? null : _delete,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.error,
+                if (meta.originalTitle != null &&
+                    meta.originalTitle!.trim().isNotEmpty &&
+                    meta.originalTitle != meta.title) ...[
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    meta.originalTitle!,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Text(
+                  [
+                    if (meta.entryType != null)
+                      meta.entryType!.name.toUpperCase(),
+                    if (meta.premiereDate != null) '${meta.premiereDate} 首播',
+                    _sourceStatus(record),
+                    if (meta.durationMinutes != null)
+                      '${meta.durationMinutes} 分钟 / 集',
+                  ].join('  ·  '),
+                  style: theme.textTheme.bodySmall,
                 ),
-                child: const Text('删除记录'),
-              ),
-              FilledButton(
-                key: const Key('edit-record'),
-                onPressed: c.busy ? null : _edit,
-                child: const Text('编辑记录'),
-              ),
-            ],
-          );
-          if (size.maxWidth < 760 ||
-              MediaQuery.textScalerOf(context).scale(1) > 1.3) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [title, const SizedBox(height: 20), actions],
+              ],
             );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: title),
-              const SizedBox(width: 24),
-              SizedBox(width: 320, child: actions),
+            final progress = _progress(record);
+            if (!wide) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      poster,
+                      const SizedBox(width: 16),
+                      Expanded(child: heading),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  progress,
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                poster,
+                const SizedBox(width: 28),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [heading, const SizedBox(height: 20), progress],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 24),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AppSegments<int>(
+            selected: section,
+            onChanged: (value) => setState(() => section = value),
+            segments: [
+              for (final (index, tab) in tabs.indexed)
+                ButtonSegment(
+                  value: index,
+                  icon: MediaQuery.sizeOf(context).width < 600
+                      ? null
+                      : Icon(tab.$2),
+                  label: Text(tab.$1),
+                ),
             ],
-          );
-        },
-      ),
-      if (record.tags.isNotEmpty) ...[
-        const SizedBox(height: 20),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final tag in record.tags)
-              RecordBadge(
-                label: '#$tag',
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (section == 2)
+          _personalNotes(record)
+        else if (section == 1)
+          _historySection()
+        else ...[
+          if (record.tags.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final tag in record.tags) RecordBadge(label: '#$tag'),
+                ],
               ),
-          ],
-        ),
-      ],
-      const SizedBox(height: 24),
-      _metrics([
-        _metric(
-          '观看状态',
-          statusLabel(record.status),
-          detail: _sourceStatus(record),
-        ),
-        _metric(
-          '当前进度',
-          '${record.progress} / ${record.metadata.totalEpisodes ?? '?'} 集',
-          detail: _completion(record),
-        ),
-        _metric(
-          '最近编辑',
-          localTimestampLabel(record.updatedAt),
-          detail:
-              '创建于 ${localTimestampLabel(record.createdAt).split(' ').first}',
-        ),
-      ]),
-    ],
-  );
-
-  Widget _bodyColumns(AnimeRecord record) => LayoutBuilder(
-    builder: (context, size) {
-      final primary = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [_progress(record), _summary(record), _historySection()],
-      );
-      final secondary = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _dates(record),
+            ),
+          _summary(record),
           _cast(record),
-          _personalNotes(record),
           _metadata(record),
         ],
-      );
-      if (size.maxWidth < 800 ||
-          MediaQuery.textScalerOf(context).scale(1) > 1.3) {
-        return Column(
+      ],
+    );
+  }
+
+  Widget _progress(AnimeRecord record) {
+    final total = record.metadata.totalEpisodes;
+    final theme = Theme.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _progress(record),
-            _summary(record),
-            _dates(record),
-            _cast(record),
-            _personalNotes(record),
-            _historySection(),
-            _metadata(record),
-          ],
-        );
-      }
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(flex: 7, child: primary),
-          const SizedBox(width: 24),
-          Expanded(flex: 5, child: secondary),
-        ],
-      );
-    },
-  );
-
-  Widget _progress(AnimeRecord record) => SectionCard(
-    title: '观看进度',
-    subtitle:
-        '${record.progress} / ${record.metadata.totalEpisodes ?? '?'} 集 · ${_completion(record)}',
-    children: [
-      Semantics(
-        label: '观看进度',
-        value:
-            '${record.progress} / ${record.metadata.totalEpisodes ?? '未知'} 集',
-        child: LinearProgressIndicator(
-          value: record.metadata.totalEpisodes == null
-              ? 0
-              : (record.progress / record.metadata.totalEpisodes!).clamp(
-                  0.0,
-                  1.0,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 6,
+              children: [
+                Text(
+                  '${record.progress} / ${total ?? '?'} 集',
+                  style: theme.textTheme.titleLarge,
                 ),
-          minHeight: 9,
+                Text(_completion(record), style: theme.textTheme.bodySmall),
+              ],
+            ),
+            const SizedBox(height: 10),
+            LinearProgressIndicator(
+              semanticsLabel: '观看进度',
+              semanticsValue: '${record.progress} / ${total ?? '未知'} 集',
+              value: total == null
+                  ? 0
+                  : (record.progress / total).clamp(0.0, 1.0),
+              minHeight: 6,
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 20,
+              runSpacing: 4,
+              children: [
+                Text(
+                  '开始观看  ${record.startDate ?? '未记录'}',
+                  style: theme.textTheme.bodySmall,
+                ),
+                Text(
+                  '看完日期  ${record.endDate ?? '未记录'}',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilledButton(
+                  key: const Key('detail-increment'),
+                  onPressed:
+                      c.busy || (total != null && record.progress >= total)
+                      ? null
+                      : _increment,
+                  child: const Text('进度 +1'),
+                ),
+                OutlinedButton(
+                  key: const Key('detail-decrement'),
+                  onPressed: c.busy || record.progress == 0 ? null : _decrement,
+                  child: const Text('进度 −1'),
+                ),
+                TextButton.icon(
+                  onPressed: c.busy ? null : _historyDialog,
+                  icon: const Icon(Icons.event_outlined, size: 18),
+                  label: const Text('记录一集'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
-      const SizedBox(height: 20),
-      Wrap(
-        spacing: 12,
-        runSpacing: 8,
-        children: [
-          FilledButton(
-            key: const Key('detail-increment'),
-            onPressed:
-                c.busy ||
-                    (record.metadata.totalEpisodes != null &&
-                        record.progress >= record.metadata.totalEpisodes!)
-                ? null
-                : _increment,
-            child: const Text('进度 +1'),
-          ),
-          OutlinedButton(
-            key: const Key('detail-decrement'),
-            onPressed: c.busy || record.progress == 0 ? null : _decrement,
-            child: const Text('进度 −1'),
-          ),
-        ],
-      ),
-      const SizedBox(height: 20),
-      _metrics([
-        _metric('首播', record.metadata.premiereDate ?? '未记录'),
-        _metric('作品形式', record.metadata.entryType?.name.toUpperCase() ?? '未知'),
-        _metric('片源状态', _sourceStatus(record)),
-      ], minimum: 140),
-    ],
-  );
+    );
+  }
 
   Widget _summary(AnimeRecord record) => SectionCard(
     title: '简介 / 剧情',
@@ -610,16 +593,6 @@ class _DetailPageState extends State<DetailPage> {
           '暂无作品简介，可以通过补全资料或编辑记录添加。',
           style: Theme.of(context).textTheme.bodySmall,
         ),
-    ],
-  );
-
-  Widget _dates(AnimeRecord record) => SectionCard(
-    title: '观看日期',
-    children: [
-      _detailRow('开始观看', record.startDate ?? '未记录'),
-      _detailRow('看完日期', record.endDate ?? '未记录'),
-      _detailRow('首播日期', record.metadata.premiereDate ?? '未记录'),
-      _detailRow('放送状态', _sourceStatus(record)),
     ],
   );
 
@@ -643,10 +616,8 @@ class _DetailPageState extends State<DetailPage> {
   );
 
   Widget _personalNotes(AnimeRecord record) => SectionCard(
-    title: '个人备注',
+    title: '总体感受',
     children: [
-      Text('总体感受', style: Theme.of(context).textTheme.labelLarge),
-      const SizedBox(height: 12),
       if (record.notes != null)
         SelectableText(record.notes!, style: const TextStyle(height: 1.8))
       else
@@ -716,11 +687,7 @@ class _DetailPageState extends State<DetailPage> {
   );
 
   Widget _historySection() => SectionCard(
-    title: '观看历史（${c.events.length}）',
-    action: TextButton(
-      onPressed: c.busy ? null : _historyDialog,
-      child: const Text('记录一集'),
-    ),
+    title: '按集查看',
     children: [
       if (c.events.isEmpty)
         Text(
@@ -765,7 +732,8 @@ class _DetailPageState extends State<DetailPage> {
     title: '更多作品资料',
     collapsible: true,
     children: [
-      _info('作品形式', record.metadata.entryType?.name.toUpperCase()),
+      _info('创建时间', localTimestampLabel(record.createdAt)),
+      _info('最近编辑', localTimestampLabel(record.updatedAt)),
       _info('季度', record.metadata.season?.toString()),
       _info(
         '声优别名',
@@ -781,98 +749,6 @@ class _DetailPageState extends State<DetailPage> {
         ),
     ],
   );
-
-  Widget _detailRow(String label, String value) => Container(
-    margin: const EdgeInsets.only(bottom: 10),
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-    ),
-    child: LayoutBuilder(
-      builder: (context, size) {
-        if (size.maxWidth < 250 ||
-            MediaQuery.textScalerOf(context).scale(1) > 1.3) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: Theme.of(context).textTheme.bodySmall),
-              const SizedBox(height: 6),
-              SelectableText(value),
-            ],
-          );
-        }
-        return Row(
-          children: [
-            Text(label, style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(width: 16),
-            Expanded(child: SelectableText(value, textAlign: TextAlign.end)),
-          ],
-        );
-      },
-    ),
-  );
-
-  Widget _metric(String label, String value, {String? detail}) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-    ),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-        const SizedBox(height: 8),
-        Text(value, style: Theme.of(context).textTheme.titleSmall),
-        if (detail != null) ...[
-          const SizedBox(height: 6),
-          Text(detail, style: Theme.of(context).textTheme.bodySmall),
-        ],
-      ],
-    ),
-  );
-
-  Widget _metrics(List<Widget> children, {double minimum = 180}) =>
-      LayoutBuilder(
-        builder: (context, size) {
-          final columns =
-              ((size.maxWidth + 12) /
-                      (minimum * MediaQuery.textScalerOf(context).scale(1) +
-                          12))
-                  .floor()
-                  .clamp(1, children.length);
-          return Column(
-            children: [
-              for (
-                var row = 0;
-                row < (children.length / columns).ceil();
-                row++
-              ) ...[
-                if (row > 0) const SizedBox(height: 12),
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var column = 0; column < columns; column++) ...[
-                        if (column > 0) const SizedBox(width: 12),
-                        Expanded(
-                          child: row * columns + column < children.length
-                              ? children[row * columns + column]
-                              : const SizedBox.shrink(),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          );
-        },
-      );
 
   String _sourceStatus(AnimeRecord record) => record.metadata.isFinished == null
       ? '完结情况未知'

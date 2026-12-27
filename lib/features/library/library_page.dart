@@ -21,11 +21,11 @@ import '../intake/intake_controller.dart';
 import '../intake/intake_page.dart';
 import '../settings/settings_page.dart';
 import '../shared/app_theme.dart';
+import '../shared/sort_button.dart';
 import '../shared/collection_card.dart';
 import '../shared/collection_sidebar.dart';
 import '../shared/page_state.dart';
-import '../shared/appearance_controls.dart';
-import '../shared/pagination.dart';
+import '../shared/app_navigation.dart';
 import '../overview/overview_page.dart';
 import '../../application/metadata_completion.dart';
 import '../manga/manga_page.dart';
@@ -64,14 +64,14 @@ class _LibraryPageState extends State<LibraryPage> {
   List<WatchHistoryRecord> history = [];
   bool historyLoading = true;
   Object? historyError;
+  final reading = ValueNotifier<List<MangaRecord>>(const []);
   int destination = 0;
   final navigationHistory = <int>[];
   bool opening = false;
   CollectionView collectionView = CollectionView.posters;
+  bool? statsVisible;
   final search = TextEditingController();
   final libraryScroll = ScrollController();
-  static const destinations = ['总览', '动漫库', '漫画库', '时间轴', '数据管理', '设置'];
-  static const mobilePrimaryDestinations = [0, 1, 3];
 
   @override
   void initState() {
@@ -132,6 +132,7 @@ class _LibraryPageState extends State<LibraryPage> {
     historySubscription?.cancel();
     search.dispose();
     libraryScroll.dispose();
+    reading.dispose();
     c.dispose();
     super.dispose();
   }
@@ -142,6 +143,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   void _navigateTo(int nextDestination) {
     if (nextDestination == destination) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       navigationHistory.add(destination);
       destination = nextDestination;
@@ -267,40 +269,57 @@ class _LibraryPageState extends State<LibraryPage> {
             if (!didPop && !wide) _returnToPreviousDestination();
           },
           child: Scaffold(
-            appBar: wide
+            bottomNavigationBar:
+                wide || MediaQuery.viewInsetsOf(context).bottom > 0
                 ? null
-                : AppBar(
-                    titleSpacing: 8,
-                    title: _mobilePrimaryTabs(),
-                    actions: [_navigationMenu()],
-                  ),
+                : AppBottomBar(selected: destination, onSelect: _navigateTo),
             body: SafeArea(
               child: Row(
                 children: [
-                  if (wide) _sidebar(),
+                  if (wide)
+                    AppSidebar(selected: destination, onSelect: _navigateTo),
                   Expanded(
                     child: IndexedStack(
                       index: destination,
                       children: [
-                        OverviewPage(
-                          records: c.records,
-                          history: history,
-                          historyLoading: historyLoading,
-                          historyError: historyError,
-                          onRetryHistory: _retryHistory,
-                          repository: c.repository,
-                          covers: widget.covers,
-                          loading: c.loading,
-                          error: c.error,
-                          onRetry: c.retry,
-                          onAdd: _add,
-                          onOpen: _openRecord,
-                          onLibrary: (status) {
-                            search.clear();
-                            c.search('');
-                            c.selectStatus(status);
-                            _navigateTo(1);
-                          },
+                        ValueListenableBuilder(
+                          valueListenable: reading,
+                          builder: (context, recent, _) => OverviewPage(
+                            records: c.records,
+                            history: history,
+                            historyLoading: historyLoading,
+                            historyError: historyError,
+                            onRetryHistory: _retryHistory,
+                            repository: c.repository,
+                            covers: widget.covers,
+                            loading: c.loading,
+                            error: c.error,
+                            onRetry: c.retry,
+                            onAdd: _add,
+                            busy: c.busy,
+                            onIncrement: _increment,
+                            readingShelf:
+                                widget.mangaRepository == null || recent.isEmpty
+                                ? null
+                                : (compact, rows) => ReadingShelf(
+                                    records: recent,
+                                    compact: compact,
+                                    rows: rows,
+                                    repository: widget.mangaRepository!,
+                                    covers: widget.covers,
+                                    onLibrary: () => _navigateTo(2),
+                                  ),
+                            onOpen: _openRecord,
+                            onLibrary: (status) {
+                              search.clear();
+                              c.resetFilters();
+                              c.selectStatus(status);
+                              if (libraryScroll.hasClients) {
+                                libraryScroll.jumpTo(0);
+                              }
+                              _navigateTo(1);
+                            },
+                          ),
                         ),
                         _library(),
                         widget.mangaRepository == null
@@ -309,6 +328,8 @@ class _LibraryPageState extends State<LibraryPage> {
                                 repository: widget.mangaRepository!,
                                 covers: widget.covers,
                                 intake: widget.mangaIntake,
+                                onReadingChanged: (items) =>
+                                    reading.value = items,
                               ),
                         TimelinePage(
                           records: c.records,
@@ -339,8 +360,11 @@ class _LibraryPageState extends State<LibraryPage> {
                         ),
                         SettingsPage(
                           animeCount: c.records.length,
-                          ai: widget.aiIntake?.settings,
-                          backups: widget.backups,
+                          // Drop unsubmitted credentials and import previews on exit.
+                          ai: destination == 5
+                              ? widget.aiIntake?.settings
+                              : null,
+                          backups: destination == 5 ? widget.backups : null,
                           bangumi: widget.bangumiSettings,
                         ),
                       ],
@@ -355,180 +379,8 @@ class _LibraryPageState extends State<LibraryPage> {
     ),
   );
 
-  Widget _mobilePrimaryTabs() => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final index in mobilePrimaryDestinations)
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: Semantics(
-              button: true,
-              selected: destination == index,
-              label: destinations[index],
-              child: InkWell(
-                key: Key('mobile-primary-tab-$index'),
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => _navigateTo(index),
-                child: AnimatedContainer(
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 140),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: destination == index
-                        ? Theme.of(context).colorScheme.primaryContainer
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    destinations[index],
-                    style: TextStyle(
-                      color: destination == index
-                          ? Theme.of(context).colorScheme.primary
-                          : Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 14,
-                      fontWeight: destination == index
-                          ? FontWeight.w700
-                          : FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    ),
-  );
-
-  Widget _navigationMenu() => PopupMenuButton<int>(
-    key: const Key('page-navigation-menu'),
-    tooltip: '切换页面',
-    icon: const Icon(Icons.menu_rounded),
-    position: PopupMenuPosition.under,
-    constraints: const BoxConstraints(minWidth: 220, maxWidth: 280),
-    onSelected: _navigateTo,
-    itemBuilder: (context) {
-      final colors = Theme.of(context).colorScheme;
-      return [
-        for (final item in destinations.indexed) ...[
-          if (item.$1 == 4) const PopupMenuDivider(),
-          PopupMenuItem<int>(
-            value: item.$1,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Semantics(
-              selected: destination == item.$1,
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: destination == item.$1
-                      ? colors.primaryContainer
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  item.$2,
-                  style: TextStyle(
-                    color: destination == item.$1
-                        ? colors.primary
-                        : colors.onSurface,
-                    fontWeight: destination == item.$1
-                        ? FontWeight.w700
-                        : FontWeight.w500,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ];
-    },
-  );
-
-  Widget _sidebar() => Container(
-    width: 224,
-    padding: const EdgeInsets.fromLTRB(20, 32, 20, 24),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surface,
-      border: Border(
-        right: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-      ),
-    ),
-    child: LayoutBuilder(
-      builder: (context, size) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: size.maxHeight),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Text(
-                      'AnimeLog',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                  const SizedBox(height: 36),
-                  for (final item in destinations.indexed)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: ListTile(
-                          mouseCursor: WidgetStateMouseCursor.clickable,
-                          selected: destination == item.$1,
-                          selectedColor: Theme.of(context).colorScheme.primary,
-                          selectedTileColor: Theme.of(context)
-                              .colorScheme
-                              .primaryContainer,
-                          hoverColor: Theme.of(context).colorScheme.primary
-                              .withValues(alpha: .08),
-                          focusColor: Theme.of(context).colorScheme.primary
-                              .withValues(alpha: .16),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 4,
-                          ),
-                          title: Text(
-                            item.$2,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: destination == item.$1
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                          onTap: () => _navigateTo(item.$1),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const Padding(
-                padding: EdgeInsets.fromLTRB(8, 48, 8, 0),
-                child: AppearanceControls(),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
-  void _selectLibraryPage(int page) {
-    c.selectPage(page);
+  void _selectLibraryPage(int offset) {
+    c.selectOffset(offset);
     if (libraryScroll.hasClients) libraryScroll.jumpTo(0);
   }
 
@@ -591,55 +443,77 @@ class _LibraryPageState extends State<LibraryPage> {
     final finished = total != null && record.progress >= total;
     final colors = Theme.of(context).colorScheme;
     final busy = c.busy.contains(record.uuid);
-    final style = Theme.of(context).textTheme.labelMedium
-        ?.copyWith(fontWeight: FontWeight.w700, fontSize: 11);
     final height = collectionActionHeight(context);
-    return Row(
-      children: [
-        Expanded(
-          child: Tooltip(
-            message: '进度减一',
-            child: OutlinedButton(
-              key: Key('decrement-${record.uuid}'),
-              onPressed: record.progress > 0 && !busy
-                  ? () => _decrement(record)
-                  : null,
-              style: OutlinedButton.styleFrom(
-                minimumSize: Size(0, height),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                textStyle: style,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
+    final style = TextButton.styleFrom(
+      minimumSize: Size(height, height),
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      textStyle: Theme.of(context).textTheme.labelMedium
+          ?.copyWith(fontWeight: FontWeight.w600),
+    );
+    if (finished && !busy) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Flexible(
+            child: TextButton.icon(
+              onPressed: () => _openRecord(record),
+              style: style.copyWith(
+                foregroundColor: WidgetStatePropertyAll(
+                  colors.onSurfaceVariant,
                 ),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: const Text('−1'),
+              icon: const Icon(Icons.check_circle_outline_rounded, size: 16),
+              label: const Text('已看完'),
             ),
           ),
+          SizedBox.square(
+            dimension: height,
+            child: PopupMenuButton<String>(
+              tooltip: '记录操作',
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.more_horiz_rounded),
+              onSelected: (value) {
+                if (value == 'decrement') _decrement(record);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'decrement', child: Text('进度减一')),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Tooltip(
+          message: '进度减一',
+          child: TextButton(
+            key: Key('decrement-${record.uuid}'),
+            onPressed: record.progress > 0 && !busy
+                ? () => _decrement(record)
+                : null,
+            style: style.copyWith(
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled)
+                    ? Theme.of(context).disabledColor
+                    : colors.onSurfaceVariant,
+              ),
+            ),
+            child: const Text('−1'),
+          ),
         ),
-        const SizedBox(width: 8),
-        Expanded(
-          flex: 2,
-          child: FilledButton(
+        Flexible(
+          child: TextButton.icon(
             key: Key('increment-${record.uuid}'),
             onPressed: canAdd ? () => _increment(record.uuid) : null,
-            style: FilledButton.styleFrom(
-              minimumSize: Size(0, height),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-              textStyle: style,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              disabledBackgroundColor: colors.primary.withValues(alpha: .12),
-              disabledForegroundColor: colors.primary.withValues(alpha: .7),
-            ),
-            child: Text(
-              busy
-                  ? '保存中…'
-                  : finished
-                  ? '已看完'
-                  : '+ 看一集',
+            style: style,
+            icon: const Icon(Icons.add_rounded, size: 17),
+            label: Text(
+              busy ? '保存中…' : '看一集',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -700,53 +574,115 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _library() => LayoutBuilder(
     builder: (context, size) {
-      final narrow = size.maxWidth < 600;
-      final showSidebar =
+      final docked =
           size.maxWidth >= 1180 &&
           MediaQuery.textScalerOf(context).scale(1) <= 1.4;
-      final inset = narrow ? 20.0 : 32.0;
+      final showStats = statsVisible ?? docked;
+      final showSidebar = docked && showStats;
+      final padding = collectionInsets(size);
+      final inset = padding.left;
       final stats = LibraryStatistics(c.records);
       final visible = c.visible;
-      final pageRecords = visible
-          .skip(c.page * collectionPageSize)
-          .take(collectionPageSize)
-          .toList();
+      final contentWidth = size.maxWidth - (showSidebar ? 360 : 0) - inset * 2;
+      final wideHeader =
+          contentWidth >= 1000 &&
+          MediaQuery.textScalerOf(context).scale(14) <= 15;
+      final mobile = usesMobileLayout(context);
+      final addButton = mobile
+          ? IconButton.filled(
+              key: const Key('add-anime'),
+              tooltip: '添加动漫',
+              icon: const Icon(Icons.add_rounded),
+              onPressed: opening ? null : _add,
+            )
+          : FilledButton.icon(
+              key: const Key('add-anime'),
+              onPressed: opening ? null : _add,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('添加动漫'),
+            );
+      final toolbar = Wrap(
+        spacing: mobile ? 4 : 20,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (!mobile)
+            Text(
+              c.query.isEmpty &&
+                      c.filter == null &&
+                      c.tagFilter == null &&
+                      c.castFilter == null
+                  ? '全部作品'
+                  : '找到 ${visible.length} 部作品',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          SortButton<LibrarySort>(
+            selected: c.sort,
+            values: LibrarySort.values,
+            label: sortLabel,
+            onChanged: c.selectSort,
+          ),
+          CollectionViewPicker(
+            key: const Key('library-view'),
+            selected: collectionView,
+            onChanged: (value) => setState(() => collectionView = value),
+          ),
+          IconButton(
+            tooltip: showStats ? '收起统计与标签' : '统计与标签筛选',
+            isSelected: showStats,
+            icon: const Icon(Icons.tune_rounded),
+            selectedIcon: Icon(
+              Icons.tune_rounded,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            onPressed: () => setState(() => statsVisible = !showStats),
+          ),
+        ],
+      );
       final content = CustomScrollView(
         primary: false,
         key: const Key('library-scroll'),
         controller: libraryScroll,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(inset, 20, inset, 0),
+            padding: padding.copyWith(bottom: 0),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  PageHeading(
-                    compact: true,
-                    title: '我的动漫库',
-                    subtitle:
-                        '已收藏 ${c.records.length} 条记录 · 在看 ${c.records.where((a) => a.status == AnimeStatus.watching).length} 条',
-                    action: FilledButton(
-                      key: const Key('add-anime'),
-                      onPressed: opening ? null : _add,
-                      child: const Text('添加动漫'),
+                  if (mobile)
+                    MobileHeading(
+                      title: '动漫库',
+                      subtitle:
+                          '${visible.length} 部 · 累计 ${stats.episodes} 集 · 重刷 ${stats.rewatchRecords} 条',
+                      action: addButton,
+                    )
+                  else
+                    PageHeading(
+                      compact: true,
+                      title: '我的动漫库',
+                      subtitle:
+                          '累计 ${stats.episodes} 集 · 重刷 ${stats.rewatchRecords} 条',
+                      action: wideHeader
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                toolbar,
+                                const SizedBox(width: 24),
+                                addButton,
+                              ],
+                            )
+                          : addButton,
                     ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: Theme.of(context).colorScheme.outlineVariant,
-                      ),
-                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
                     child: CollectionFilters(
                       search: TextField(
                         key: const Key('library-search'),
                         controller: search,
                         decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search_rounded),
                           hintText: '搜索标题、原名、声优或标签',
                           suffixIcon: c.query.isEmpty
                               ? null
@@ -802,60 +738,20 @@ class _LibraryPageState extends State<LibraryPage> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 20,
-                    runSpacing: 12,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        c.query.isEmpty &&
-                                c.filter == null &&
-                                c.tagFilter == null &&
-                                c.castFilter == null
-                            ? '全部作品'
-                            : '找到 ${visible.length} 部作品',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                      PopupMenuButton<LibrarySort>(
-                        tooltip: '选择排序方式',
-                        initialValue: c.sort,
-                        onSelected: c.selectSort,
-                        itemBuilder: (_) => [
-                          for (final sort in LibrarySort.values)
-                            CheckedPopupMenuItem(
-                              value: sort,
-                              checked: c.sort == sort,
-                              child: Text(sortLabel(sort)),
-                            ),
-                        ],
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 12,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(sortLabel(c.sort)),
-                              const Icon(Icons.arrow_drop_down),
-                            ],
-                          ),
-                        ),
-                      ),
-                      CollectionViewPicker(
-                        key: const Key('library-view'),
-                        selected: collectionView,
-                        onChanged: (value) =>
-                            setState(() => collectionView = value),
-                      ),
-                    ],
-                  ),
+                  if (!wideHeader) ...[
+                    if (!mobile) const SizedBox(height: 8),
+                    toolbar,
+                  ],
                   const SizedBox(height: 8),
                 ],
               ),
             ),
           ),
+          if (showStats && !docked)
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: inset),
+              sliver: SliverToBoxAdapter(child: _librarySidebar(stats)),
+            ),
           if (c.loading)
             const SliverFillRemaining(
               hasScrollBody: false,
@@ -901,63 +797,18 @@ class _LibraryPageState extends State<LibraryPage> {
                       ),
               ),
             )
-          else if (collectionView == CollectionView.list)
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(inset, 0, inset, 16),
-              sliver: SliverList.builder(
-                itemCount: pageRecords.length,
-                itemBuilder: (context, index) =>
-                    _listRecordCard(pageRecords[index]),
-              ),
-            )
           else
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(inset, 0, inset, 16),
-              sliver: SliverLayoutBuilder(
-                builder: (context, constraints) {
-                  final columns = collectionColumns(
-                    context,
-                    constraints.crossAxisExtent,
-                  );
-                  final cardHeight = collectionCardHeight(
-                    context,
-                    constraints,
-                    columns,
-                  );
-                  // Rows size themselves for long titles and large system text.
-                  return SliverList.builder(
-                    itemCount: (pageRecords.length / columns).ceil(),
-                    itemBuilder: (context, row) => Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (var column = 0; column < columns; column++) ...[
-                          if (column > 0)
-                            const SizedBox(width: collectionCardSpacing),
-                          Expanded(
-                            child: row * columns + column < pageRecords.length
-                                ? _recordCard(
-                                    pageRecords[row * columns + column],
-                                    height: cardHeight,
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
-                        ],
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          if (!c.loading && c.error == null && visible.isNotEmpty)
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(inset, 0, inset, 16),
-              sliver: SliverToBoxAdapter(
-                child: PaginationControls(
-                  total: visible.length,
-                  page: c.page,
-                  onChanged: _selectLibraryPage,
-                  alignEnd: true,
-                ),
+              padding: EdgeInsets.symmetric(horizontal: inset),
+              sliver: CollectionPageSliver(
+                view: collectionView,
+                total: visible.length,
+                offset: c.pageOffset,
+                onOffsetChanged: _selectLibraryPage,
+                itemBuilder: (context, index) =>
+                    collectionView == CollectionView.list
+                    ? _listRecordCard(visible[index])
+                    : _recordCard(visible[index]),
               ),
             ),
         ],
@@ -965,7 +816,10 @@ class _LibraryPageState extends State<LibraryPage> {
       final noScrollbars = ScrollConfiguration.of(context)
           .copyWith(scrollbars: false);
       if (!showSidebar) {
-        return ScrollConfiguration(behavior: noScrollbars, child: content);
+        return ScrollConfiguration(
+          behavior: noScrollbars,
+          child: ScrollToTop(child: content),
+        );
       }
       return ScrollConfiguration(
         behavior: noScrollbars,
@@ -977,7 +831,7 @@ class _LibraryPageState extends State<LibraryPage> {
             SizedBox(
               width: 340,
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(0, 28, 32, 24),
+                padding: padding.copyWith(left: 0),
                 child: _librarySidebar(stats),
               ),
             ),
@@ -1003,28 +857,25 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  Widget _recordCard(AnimeRecord a, {double? height}) {
+  Widget _recordCard(AnimeRecord a) {
     final total = a.metadata.totalEpisodes;
     final canAdd =
         (total == null || a.progress < total) && !c.busy.contains(a.uuid);
     return CollectionCard(
       key: ValueKey(a.uuid),
       tapKey: Key('anime-${a.uuid}'),
-      height: height,
       title: a.metadata.title,
       subtitle: a.metadata.originalTitle,
       summary: a.metadata.summary,
       coverUrl: a.metadata.coverUrl,
       covers: widget.covers,
-      status: statusLabel(a.status),
-      publicationLabel: a.metadata.isFinished == null
-          ? null
-          : a.metadata.isFinished!
-          ? '已完结'
-          : '未完结',
       onTap: () => _openRecord(a),
       progress: CollectionProgress(
-        label: '剧集进度',
+        label: [
+          statusLabel(a.status),
+          if (a.metadata.isFinished != null)
+            a.metadata.isFinished! ? '已完结' : '未完结',
+        ].join(' · '),
         value: '${a.progress} / ${total ?? '?'} 集',
         fraction: total != null && total > 0 ? a.progress / total : null,
       ),

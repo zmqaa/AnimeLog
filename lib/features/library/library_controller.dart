@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/anime_log_core.dart';
 import '../../core/api/library_repository.dart';
-import '../shared/pagination.dart';
 
 enum LibrarySort { updated, title, score, progress }
 
@@ -17,7 +16,6 @@ String sortLabel(LibrarySort sort) => switch (sort) {
 
 class LibraryController extends ChangeNotifier {
   final LibraryRepository repository;
-  final int pageSize;
   StreamSubscription<List<AnimeRecord>>? _subscription;
   List<AnimeRecord> records = [];
   List<AnimeRecord>? _visibleCache;
@@ -26,7 +24,7 @@ class LibraryController extends ChangeNotifier {
   String? tagFilter;
   String? castFilter;
   LibrarySort sort = LibrarySort.updated;
-  int page = 0;
+  int pageOffset = 0;
   bool loading = true;
   Object? error;
   final Set<String> busy = {};
@@ -35,7 +33,6 @@ class LibraryController extends ChangeNotifier {
 
   LibraryController(
     this.repository, {
-    this.pageSize = collectionPageSize,
     bool subscribeToRepository = true,
     List<AnimeRecord>? initialRecords,
   }) {
@@ -50,7 +47,7 @@ class LibraryController extends ChangeNotifier {
   void syncRecords(List<AnimeRecord> value) {
     records = value;
     _visibleCache = null;
-    page = boundedPage(page, visible.length, pageSize);
+    pageOffset = visible.isEmpty ? 0 : pageOffset.clamp(0, visible.length - 1);
   }
 
   void _listen() {
@@ -59,7 +56,9 @@ class LibraryController extends ChangeNotifier {
         if (_disposed) return;
         records = value;
         _visibleCache = null;
-        page = boundedPage(page, visible.length, pageSize);
+        pageOffset = visible.isEmpty
+            ? 0
+            : pageOffset.clamp(0, visible.length - 1);
         loading = false;
         error = null;
         if (!_disposed) notifyListeners();
@@ -131,7 +130,7 @@ class LibraryController extends ChangeNotifier {
   void selectSort(LibrarySort value) {
     sort = value;
     _visibleCache = null;
-    page = 0;
+    pageOffset = 0;
     notifyListeners();
   }
 
@@ -141,35 +140,35 @@ class LibraryController extends ChangeNotifier {
     tagFilter = null;
     castFilter = null;
     _visibleCache = null;
-    page = 0;
+    pageOffset = 0;
     notifyListeners();
   }
 
   void search(String value) {
     query = value;
     _visibleCache = null;
-    page = 0;
+    pageOffset = 0;
     notifyListeners();
   }
 
   void selectStatus(AnimeStatus? value) {
     filter = value;
     _visibleCache = null;
-    page = 0;
+    pageOffset = 0;
     notifyListeners();
   }
 
   void selectTag(String? value) {
     tagFilter = value;
     _visibleCache = null;
-    page = 0;
+    pageOffset = 0;
     notifyListeners();
   }
 
   void selectCast(String? value) {
     castFilter = value;
     _visibleCache = null;
-    page = 0;
+    pageOffset = 0;
     notifyListeners();
   }
 
@@ -188,8 +187,8 @@ class LibraryController extends ChangeNotifier {
     }
   }
 
-  void selectPage(int value) {
-    page = boundedPage(value, visible.length, pageSize);
+  void selectOffset(int value) {
+    pageOffset = visible.isEmpty ? 0 : value.clamp(0, visible.length - 1);
     notifyListeners();
   }
 

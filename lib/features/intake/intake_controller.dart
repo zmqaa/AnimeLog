@@ -111,28 +111,33 @@ class IntakeController extends ChangeNotifier {
     if (notify) _notify();
   }
 
-  Future<void> recognize() async {
+  Future<void> recognize() => _lookup(useAi: true);
+  Future<void> searchBangumi() => _lookup(useAi: false);
+
+  Future<void> _lookup({required bool useAi}) async {
     if (query.trim().isEmpty || busy) return;
     cancel(notify: false);
     result = null;
     metadata = null;
     error = null;
     _persist();
-    stage = AnimeIntakeStage.recognizing;
+    stage = useAi ? AnimeIntakeStage.recognizing : AnimeIntakeStage.searching;
     final generation = _generation;
     final scope = _scope = RequestScope();
     _notify();
     try {
-      final recognized = await service.recognize(
-        query,
-        scope,
-        onStage: (value) {
-          if (_generation == generation && !_disposed) {
-            stage = value;
-            _notify();
-          }
-        },
-      );
+      final recognized = !useAi
+          ? await service.searchBangumi(query, scope)
+          : await service.recognize(
+              query,
+              scope,
+              onStage: (value) {
+                if (_generation == generation && !_disposed) {
+                  stage = value;
+                  _notify();
+                }
+              },
+            );
       if (_generation != generation || _disposed) return;
       result = recognized;
       stage = null;

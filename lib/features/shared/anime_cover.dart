@@ -11,6 +11,7 @@ class AnimeCover extends StatefulWidget {
   final double height;
   final String? title;
   final BorderRadius borderRadius;
+  final Color? backgroundColor;
   const AnimeCover({
     super.key,
     this.url,
@@ -18,6 +19,7 @@ class AnimeCover extends StatefulWidget {
     this.width = 60,
     this.height = 84,
     this.title,
+    this.backgroundColor,
     this.borderRadius = const BorderRadius.all(Radius.circular(12)),
   });
   @override
@@ -71,44 +73,49 @@ class _AnimeCoverState extends State<AnimeCover> {
     return pixels.clamp(1, _maxDecodeDimension).toInt();
   }
 
-  Widget remote({required int cacheWidth, required int cacheHeight}) =>
-      widget.url == null
-      ? placeholder()
-      : Image.network(
-          widget.url!,
-          fit: BoxFit.cover,
-          cacheWidth: cacheWidth,
-          cacheHeight: cacheHeight,
-          errorBuilder: (_, _, _) => placeholder(),
-        );
+  Widget _image(BuildContext context, ImageProvider provider) {
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return Image(
+      // Exact width + height would distort the decoded pixels before painting.
+      image: ResizeImage(
+        provider,
+        width: _decodeDimension(widget.width, ratio),
+        height: _decodeDimension(widget.height, ratio),
+        policy: ResizeImagePolicy.fit,
+      ),
+      fit: BoxFit.contain,
+      errorBuilder: (_, _, _) => placeholder(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final devicePixelRatio = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1;
-    final cacheWidth = _decodeDimension(widget.width, devicePixelRatio);
-    final cacheHeight = _decodeDimension(widget.height, devicePixelRatio);
+    final url = widget.url;
     return SizedBox(
       width: widget.width,
       height: widget.height,
       child: ClipRRect(
         borderRadius: widget.borderRadius,
-        child: future == null
-            ? remote(cacheWidth: cacheWidth, cacheHeight: cacheHeight)
-            : FutureBuilder<Uint8List?>(
-                future: future,
-                builder: (context, snapshot) =>
-                    snapshot.connectionState != ConnectionState.done
-                    ? placeholder()
-                    : snapshot.data == null
-                    ? placeholder()
-                    : Image.memory(
-                        snapshot.data!,
-                        fit: BoxFit.cover,
-                        cacheWidth: cacheWidth,
-                        cacheHeight: cacheHeight,
-                        errorBuilder: (_, _, _) => placeholder(),
-                      ),
-              ),
+        child: ColoredBox(
+          color:
+              widget.backgroundColor ??
+              Theme.of(context).colorScheme.surfaceContainerHigh,
+          child: url == null
+              ? placeholder()
+              : future == null
+              ? _image(context, NetworkImage(url))
+              : FutureBuilder<Uint8List?>(
+                  future: future,
+                  builder: (context, snapshot) {
+                    final bytes = snapshot.data;
+                    if (snapshot.connectionState != ConnectionState.done ||
+                        bytes == null) {
+                      return placeholder();
+                    }
+                    return _image(context, MemoryImage(bytes));
+                  },
+                ),
+        ),
       ),
     );
   }

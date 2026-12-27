@@ -109,7 +109,7 @@ class _IntakePageState extends State<IntakePage> {
             if (c.metadata != null) {
               _editor();
             } else {
-              c.recognize();
+              c.searchBangumi();
             }
           },
         },
@@ -125,11 +125,12 @@ class _IntakePageState extends State<IntakePage> {
                   padding: const EdgeInsets.all(24),
                   children: [
                     const PageHeading(
-                      title: '下一部，想记什么？',
-                      subtitle: '输入作品名称，查找资料，再填写你的观看记录。也可以直接手动添加。',
+                      title: '查找动漫',
+                      compact: true,
+                      subtitle: '直接查 Bangumi 无需 AI 或 API Key。也可以用 AI 辅助识别标题。',
                     ),
                     SectionCard(
-                      title: '01 · 查找作品',
+                      title: '01 · 作品名称',
                       subtitle: '可附带季度、剧场版或 OVA，帮助区分具体作品。',
 
                       children: [
@@ -140,8 +141,9 @@ class _IntakePageState extends State<IntakePage> {
                           maxLength: 200,
                           textInputAction: TextInputAction.search,
                           onChanged: c.changeQuery,
-                          onSubmitted: (_) => c.recognize(),
+                          onSubmitted: (_) => c.searchBangumi(),
                           decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.search_rounded),
                             labelText: '作品名称',
                             hintText: '例如：某动画 第二季',
                           ),
@@ -150,25 +152,35 @@ class _IntakePageState extends State<IntakePage> {
                           spacing: 12,
                           runSpacing: 8,
                           children: [
-                            FilledButton(
+                            FilledButton.icon(
+                              key: const Key('search-bangumi'),
+                              onPressed:
+                                  c.busy || opening || c.query.trim().isEmpty
+                                  ? null
+                                  : c.searchBangumi,
+                              icon: const Icon(Icons.search_rounded),
+                              label: const Text('查 Bangumi'),
+                            ),
+                            OutlinedButton.icon(
                               key: const Key('recognize-title'),
                               onPressed:
                                   c.busy || opening || c.query.trim().isEmpty
                                   ? null
                                   : c.recognize,
-                              child: const Text('识别并查询资料'),
+                              icon: const Icon(Icons.auto_awesome_outlined),
+                              label: const Text('AI 辅助识别'),
                             ),
                             if (c.busy)
                               TextButton(
                                 onPressed: c.cancel,
-                                child: const Text('取消识别'),
+                                child: const Text('取消查询'),
                               ),
                             OutlinedButton(
                               key: const Key('manual-intake'),
                               onPressed: opening || c.query.trim().isEmpty
                                   ? null
                                   : () => _editor(titleOnly: true),
-                              child: const Text('手动添加 / 仅用标题'),
+                              child: const Text('仅用标题手动添加'),
                             ),
                             TextButton(
                               onPressed: opening || c.busy
@@ -181,7 +193,7 @@ class _IntakePageState extends State<IntakePage> {
                                         ),
                                       ),
                                     ),
-                              child: const Text('接口设置'),
+                              child: const Text('AI 设置'),
                             ),
                           ],
                         ),
@@ -209,7 +221,7 @@ class _IntakePageState extends State<IntakePage> {
                       ),
                     if (c.result != null) ...[
                       const SizedBox(height: 24),
-                      Text('识别标题：${c.result!.title.animeTitle}'),
+                      Text('查询标题：${c.result!.title.animeTitle}'),
                       if (c.result!.warning != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),

@@ -152,6 +152,7 @@ class _BootstrapState extends State<_Bootstrap> {
       final appearanceStore = SqliteAppearanceStore(opening);
       final mode = await appearanceStore.load();
       final accent = await appearanceStore.loadAccent();
+      final coverSize = await appearanceStore.loadCoverSize();
       final bangumiStore = SqliteBangumiSettingsStore(opening);
       final bangumiConfig = await bangumiStore.load();
       if (!mounted) {
@@ -165,6 +166,8 @@ class _BootstrapState extends State<_Bootstrap> {
           accent: accent,
           persist: appearanceStore.save,
           persistAccent: appearanceStore.saveAccent,
+          coverSize: coverSize,
+          persistCoverSize: appearanceStore.saveCoverSize,
         );
         useCases = ManualLibrary(repository, repository);
         this.mangaRepository = mangaRepository;

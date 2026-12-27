@@ -73,10 +73,12 @@ class _EditorPageState extends State<EditorPage> {
                 onPressed: () => Navigator.pop(context, false),
                 child: const Text('返回编辑'),
               ),
-              FilledButton(
+              FilledButton.icon(
+                style: destructiveActionStyle(context),
                 key: const Key('confirm-trim-history'),
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('确认保存并清理'),
+                icon: const Icon(Icons.delete_outline_rounded),
+                label: const Text('确认保存并清理'),
               ),
             ],
           ),
@@ -251,9 +253,11 @@ class _EditorPageState extends State<EditorPage> {
                 onPressed: () => Navigator.pop(context, false),
                 child: const Text('继续编辑'),
               ),
-              FilledButton(
+              FilledButton.icon(
+                style: destructiveActionStyle(context),
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('放弃修改'),
+                icon: const Icon(Icons.undo_rounded),
+                label: const Text('放弃修改'),
               ),
             ],
           ),
@@ -297,41 +301,76 @@ class _EditorPageState extends State<EditorPage> {
                               ScrollViewKeyboardDismissBehavior.onDrag,
                           padding: const EdgeInsets.all(20),
                           children: [
-                            PageHeading(
-                              title: c.original == null
-                                  ? '留下你的观看记录'
-                                  : '更新这段观看记录',
-                              subtitle: c.original == null
-                                  ? '填写观看进度与感想，其他资料可以以后补充。返回会保留草稿。'
-                                  : '作品资料与个人记录分别填写，保存后生效。',
-                            ),
+                            if (c.original == null)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 14),
+                                child: Text(
+                                  '返回时保留草稿。已有进度可以直接填写，无需逐集补录。',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
                             SectionCard(
-                              title: '作品身份',
-
+                              title: '作品资料',
                               children: [
-                                _field('title', '作品标题 *', maxLength: 200),
-                                if (c.optional('coverUrl') != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: AnimeCover(
-                                        url: c.optional('coverUrl'),
-                                        store: widget.covers,
-                                        width: 120,
-                                        height: 168,
-                                      ),
-                                    ),
-                                  ),
-                                ChoiceField<AnimeEntryType?>(
-                                  label: '作品形式',
-                                  value: c.entryType,
-                                  choices: [
-                                    const FormChoice(null, '未知'),
-                                    for (final type in AnimeEntryType.values)
-                                      FormChoice(type, type.name.toUpperCase()),
-                                  ],
-                                  onChanged: _locked ? null : c.setEntryType,
+                                LayoutBuilder(
+                                  builder: (context, size) {
+                                    final fields = Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        _field(
+                                          'title',
+                                          '作品标题 *',
+                                          maxLength: 200,
+                                        ),
+                                        ChoiceField<AnimeEntryType?>(
+                                          label: '作品形式',
+                                          value: c.entryType,
+                                          choices: [
+                                            const FormChoice(null, '未知'),
+                                            for (final type
+                                                in AnimeEntryType.values)
+                                              FormChoice(
+                                                type,
+                                                type.name.toUpperCase(),
+                                              ),
+                                          ],
+                                          onChanged: _locked
+                                              ? null
+                                              : c.setEntryType,
+                                        ),
+                                      ],
+                                    );
+                                    final url = c.optional('coverUrl');
+                                    if (url == null) return fields;
+                                    final wide = size.maxWidth >= 460;
+                                    final poster = AnimeCover(
+                                      url: url,
+                                      store: widget.covers,
+                                      width: wide ? 110 : 70,
+                                      height: wide ? 154 : 98,
+                                    );
+                                    if (!wide) {
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          poster,
+                                          const SizedBox(height: 14),
+                                          fields,
+                                        ],
+                                      );
+                                    }
+                                    return Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        poster,
+                                        const SizedBox(width: 18),
+                                        Expanded(child: fields),
+                                      ],
+                                    );
+                                  },
                                 ),
                               ],
                             ),
@@ -509,7 +548,10 @@ class _EditorPageState extends State<EditorPage> {
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                if (_locked) ...[
+                                if (!_locked) ...[
+                                  const Icon(Icons.check_rounded, size: 18),
+                                  const SizedBox(width: 8),
+                                ] else ...[
                                   const SizedBox(
                                     width: 18,
                                     height: 18,
@@ -519,12 +561,14 @@ class _EditorPageState extends State<EditorPage> {
                                   ),
                                   const SizedBox(width: 10),
                                 ],
-                                Text(
-                                  c.saving
-                                      ? '正在保存…'
-                                      : _submitting
-                                      ? '正在确认…'
-                                      : '保存记录',
+                                Flexible(
+                                  child: Text(
+                                    c.saving
+                                        ? '正在保存…'
+                                        : _submitting
+                                        ? '正在确认…'
+                                        : '保存记录',
+                                  ),
                                 ),
                               ],
                             ),

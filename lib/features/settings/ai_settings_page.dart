@@ -8,7 +8,12 @@ import 'settings_panel.dart';
 
 class AiSettingsPage extends StatefulWidget {
   final AiSettings service;
-  const AiSettingsPage({super.key, required this.service});
+  final bool embedded;
+  const AiSettingsPage({
+    super.key,
+    required this.service,
+    this.embedded = false,
+  });
   @override
   State<AiSettingsPage> createState() => _AiSettingsPageState();
 }
@@ -214,105 +219,76 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
     onPopInvokedWithResult: (didPop, result) {
       if (!didPop) scope?.cancel();
     },
-    child: Scaffold(
-      appBar: AppBar(title: const Text('AI 设置')),
-      body: loading
-          ? const Center(child: CircularProgressIndicator())
-          : SafeArea(
-              child: Center(
+    child: widget.embedded
+        ? _panel()
+        : Scaffold(
+            appBar: AppBar(title: const Text('AI 设置')),
+            body: SafeArea(
+              child: Align(
+                alignment: Alignment.topCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 840),
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: ListView(
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          padding: EdgeInsets.all(
-                            MediaQuery.sizeOf(context).width < 600 ? 18 : 28,
-                          ),
-                          children: [
-                            if (message != null) ...[
-                              FeedbackPanel(
-                                message: message!,
-                                error: messageIsError,
-                              ),
-                              const SizedBox(height: 16),
-                            ],
-                            SettingsPanel(
-                              icon: Icons.auto_awesome_outlined,
-                              title: '连接 AI 助手',
-                              subtitle: '选服务、选模型，填入 Key。',
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _providers(),
-                                  const SizedBox(height: 20),
-                                  if (provider == AiProvider.custom) ...[
-                                    _addressField(),
-                                    const SizedBox(height: 16),
-                                  ],
-                                  _modelField(),
-                                  if (provider == AiProvider.qwen)
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: TextButton.icon(
-                                        onPressed: busy
-                                            ? null
-                                            : () => setState(
-                                                () => advanced = true,
-                                              ),
-                                        icon: const Icon(
-                                          Icons.public,
-                                          size: 16,
-                                        ),
-                                        label: Text('${region.label}地域'),
-                                      ),
-                                    ),
-                                  const SizedBox(height: 18),
-                                  _keyField(),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            _advanced(),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surface,
-                          border: Border(
-                            top: BorderSide(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .outlineVariant,
-                            ),
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            if (busy) ...[
-                              const LinearProgressIndicator(),
-                              const SizedBox(height: 12),
-                            ],
-                            _actions(),
-                          ],
-                        ),
-                      ),
-                    ],
+                  child: ListView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: EdgeInsets.all(
+                      MediaQuery.sizeOf(context).width < 600 ? 18 : 28,
+                    ),
+                    children: [_panel()],
                   ),
                 ),
               ),
             ),
-    ),
+          ),
+  );
+
+  Widget _panel() => SettingsPanel(
+    icon: Icons.auto_awesome_outlined,
+    title: 'AI 录入',
+    subtitle: '选择用于解析录入内容的服务和模型',
+    child: loading
+        ? const LinearProgressIndicator()
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 16,
+            children: [
+              LayoutBuilder(
+                builder: (context, size) {
+                  final inline =
+                      widget.embedded &&
+                      size.maxWidth >= 380 &&
+                      MediaQuery.textScalerOf(context).scale(14) <= 17;
+                  if (inline) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(flex: 2, child: _providers()),
+                        const SizedBox(width: 12),
+                        Expanded(flex: 3, child: _modelField()),
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 16,
+                    children: [_providers(), _modelField()],
+                  );
+                },
+              ),
+              if (provider == AiProvider.custom) _addressField(),
+              _keyField(),
+              _advanced(),
+              if (message != null)
+                FeedbackPanel(message: message!, error: messageIsError),
+              if (busy) const LinearProgressIndicator(),
+              _actions(),
+            ],
+          ),
   );
 
   Widget _providers() => LayoutBuilder(
     builder: (context, size) {
-      if (size.maxWidth < 460) {
+      if (widget.embedded || size.maxWidth < 460) {
         return DropdownButtonFormField<AiProvider>(
           key: ValueKey('ai-provider-${provider.name}'),
           initialValue: provider,
@@ -320,7 +296,10 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
           decoration: const InputDecoration(labelText: 'AI 服务'),
           items: [
             for (final value in AiProvider.values)
-              DropdownMenuItem(value: value, child: Text(value.label)),
+              DropdownMenuItem(
+                value: value,
+                child: Text(value.label, overflow: TextOverflow.ellipsis),
+              ),
           ],
           onChanged: busy
               ? null
@@ -361,7 +340,10 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
           decoration: const InputDecoration(labelText: '模型'),
           items: [
             for (final preset in provider.models)
-              DropdownMenuItem(value: preset.id, child: Text(preset.label)),
+              DropdownMenuItem(
+                value: preset.id,
+                child: Text(preset.label, overflow: TextOverflow.ellipsis),
+              ),
             const DropdownMenuItem(value: '__custom__', child: Text('自定义模型')),
           ],
           onChanged: busy
@@ -438,11 +420,8 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
   Widget _advanced() {
     final colors = Theme.of(context).colorScheme;
     return Material(
-      color: colors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: colors.outlineVariant),
-      ),
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -452,12 +431,18 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
             mouseCursor: WidgetStateMouseCursor.clickable,
             onTap: busy ? null : () => setState(() => advanced = !advanced),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(
                 children: [
                   Icon(Icons.tune, size: 19, color: colors.onSurfaceVariant),
                   const SizedBox(width: 10),
-                  const Expanded(child: Text('高级设置')),
+                  Expanded(
+                    child: Text(
+                      provider == AiProvider.qwen
+                          ? '高级设置 · ${region.label}地域'
+                          : '高级设置',
+                    ),
+                  ),
                   Icon(advanced ? Icons.expand_less : Icons.expand_more),
                 ],
               ),
@@ -524,7 +509,7 @@ class _AiSettingsPageState extends State<AiSettingsPage> {
   Widget _actions() => Wrap(
     spacing: 12,
     runSpacing: 12,
-    alignment: WrapAlignment.center,
+    alignment: WrapAlignment.end,
     children: [
       FilledButton.icon(
         key: const Key('save-ai-settings'),

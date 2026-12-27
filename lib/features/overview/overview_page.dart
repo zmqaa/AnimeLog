@@ -10,7 +10,9 @@ import '../../core/domain/library_statistics.dart';
 import '../../core/domain/quick_record_models.dart';
 import '../library/library_controller.dart';
 import '../shared/anime_cover.dart';
+import '../shared/metric_strip.dart';
 import '../shared/app_theme.dart';
+import '../shared/app_segments.dart';
 import '../shared/page_state.dart';
 
 class OverviewPage extends StatefulWidget {
@@ -25,6 +27,9 @@ class OverviewPage extends StatefulWidget {
   final Object? error;
   final VoidCallback? onRetry;
   final VoidCallback onAdd;
+  final ValueChanged<String>? onIncrement;
+  final Set<String> busy;
+  final Widget Function(bool compact, int rows)? readingShelf;
   final void Function(AnimeRecord) onOpen;
   final void Function(AnimeStatus?) onLibrary;
 
@@ -37,6 +42,9 @@ class OverviewPage extends StatefulWidget {
     this.onRetryHistory,
     required this.repository,
     required this.onAdd,
+    this.onIncrement,
+    this.busy = const {},
+    this.readingShelf,
     required this.onOpen,
     required this.onLibrary,
     this.covers,
@@ -54,6 +62,7 @@ class _OverviewPageState extends State<OverviewPage>
   List<WatchHistoryRecord> get history => widget.history;
   Object? get historyError => widget.historyError;
   bool get historyLoading => widget.historyLoading;
+  bool showStatuses = false;
   ActivityRange range = ActivityRange.week;
 
   @override
@@ -111,80 +120,159 @@ class _OverviewPageState extends State<OverviewPage>
 
     return LayoutBuilder(
       builder: (context, size) {
-        final compact =
-            size.maxWidth < 700 ||
-            MediaQuery.textScalerOf(context).scale(1) > 1.4;
-        final wide =
-            size.maxWidth >= 1080 &&
-            MediaQuery.textScalerOf(context).scale(1) <= 1.4;
-        final main = Column(
-          children: [
-            _activity(activity),
-            _continueWatching(watching, limit: compact ? 2 : 3),
-          ],
-        );
-        final side = Column(
-          children: [
-            _statuses(stats),
-            SectionCard(
-              title: '类型排行',
-              collapsible: !wide,
-              subtitle: '使用最多的 8 个类型，按独立记录计数。',
-              children: stats.tags.isEmpty
-                  ? [
-                      const PageStatePanel(
-                        title: '还没有类型记录',
-                        message: '给记录添加类型后，可在这里查看分布。',
-                        compact: true,
-                      ),
-                    ]
-                  : [
-                      for (final b in stats.tags)
-                        _distribution(b.label, b.count, widget.records.length),
-                    ],
-            ),
-          ],
-        );
-        return ListView(
+        final padding = size.maxHeight < 820
+            ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
+            : pageInsets(size.maxWidth);
+        return CustomScrollView(
           primary: false,
           key: const PageStorageKey('overview-scroll'),
-          padding: EdgeInsets.all(size.maxWidth < 600 ? 20 : 32),
-          children: [
-            if (compact)
-              PageHeading(title: '观看总览', subtitle: '把看过的故事，慢慢积累成自己的轨迹。')
-            else
-              _welcome(),
-            if (compact) _quickSummary(stats) else _summary(stats),
-            if (widget.records.isEmpty)
-              PageStatePanel(
-                title: '从第一部作品开始',
-
-                message: '添加记录后，这里会展示你的观看进度与统计。',
-                action: FilledButton(
-                  onPressed: widget.onAdd,
-                  child: const Text('添加动漫'),
-                ),
-              )
-            else if (wide)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(flex: 8, child: main),
-                  const SizedBox(width: 20),
-                  Expanded(flex: 4, child: side),
+          physics: const ClampingScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: padding,
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: PageHeading(
+                      title: '观看总览',
+                      subtitle:
+                          '在看 ${watching.length} 部 · 已看完 ${stats.countStatus(AnimeStatus.completed)} 部',
+                      compact: true,
+                      action: widget.records.isEmpty
+                          ? null
+                          : FilledButton.icon(
+                              onPressed: widget.onAdd,
+                              icon: const Icon(Icons.add_rounded),
+                              label: const Text('添加动漫'),
+                            ),
+                    ),
+                  ),
+                  SliverLayoutBuilder(
+                    builder: (context, constraints) {
+                      final scale = math.max(
+                        1.0,
+                        MediaQuery.textScalerOf(context).scale(14) / 14,
+                      );
+                      final height =
+                          (constraints.viewportMainAxisExtent -
+                              constraints.precedingScrollExtent -
+                              padding.bottom) /
+                          scale;
+                      final width = constraints.crossAxisExtent / scale;
+                      final wide = width >= 840;
+                      final compact = height < 780 || !wide;
+                      final quick = height < 670 || width < 810;
+                      final hasReading = widget.readingShelf != null;
+                      // Allow for both chart states (including non-empty bars),
+                      // the summary strip and narrow-screen chart selector.
+                      final chartHeight =
+                          (compact ? 224 : 282) + (wide ? 0 : 66);
+                      final shelfHeight =
+                          height - chartHeight - (quick ? 48 : 134);
+                      final paired =
+                          hasReading && width >= 680 && shelfHeight < 325;
+                      final readingRows = hasReading
+                          ? 1 +
+                                math.max<int>(
+                                  0,
+                                  ((shelfHeight - 590) / (compact ? 88 : 120))
+                                      .floor(),
+                                )
+                          : 0;
+                      final readingHeight = !hasReading || paired
+                          ? 0
+                          : (compact ? 140 : 180) +
+                                (readingRows - 1) * (compact ? 88 : 120);
+                      final watchingHeight = shelfHeight - readingHeight;
+                      final watchingShelf = _continueWatching(
+                        watching,
+                        watchingHeight,
+                      );
+                      final reading = widget.readingShelf?.call(
+                        compact,
+                        readingRows,
+                      );
+                      final main = _activity(activity, compact);
+                      final side = _statuses(stats, compact);
+                      return SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (widget.records.isEmpty) ...[
+                              ?reading,
+                              PageStatePanel(
+                                title: '从第一部作品开始',
+                                message: '添加记录后，这里会展示你的观看进度与统计。',
+                                action: FilledButton(
+                                  onPressed: widget.onAdd,
+                                  child: const Text('添加动漫'),
+                                ),
+                              ),
+                            ] else ...[
+                              if (paired)
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(flex: 3, child: watchingShelf),
+                                    const SizedBox(width: 16),
+                                    Expanded(flex: 2, child: reading!),
+                                  ],
+                                )
+                              else ...[
+                                watchingShelf,
+                                ?reading,
+                              ],
+                              if (quick)
+                                _quickSummary(stats, wide)
+                              else
+                                _summary(stats),
+                              if (wide)
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(flex: 3, child: main),
+                                    const SizedBox(width: 16),
+                                    Expanded(flex: 2, child: side),
+                                  ],
+                                )
+                              else ...[
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: AppSegments<bool>(
+                                    selected: showStatuses,
+                                    onChanged: (value) =>
+                                        setState(() => showStatuses = value),
+                                    segments: const [
+                                      ButtonSegment(
+                                        value: false,
+                                        label: Text('观看趋势'),
+                                      ),
+                                      ButtonSegment(
+                                        value: true,
+                                        label: Text('观看状态'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                showStatuses ? side : main,
+                              ],
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ],
-              )
-            else ...[
-              main,
-              side,
-            ],
+              ),
+            ),
           ],
         );
       },
     );
   }
 
-  Widget _quickSummary(LibraryStatistics stats) => Padding(
+  Widget _quickSummary(LibraryStatistics stats, bool wide) => Padding(
     padding: const EdgeInsets.only(bottom: 18),
     child: Wrap(
       spacing: 8,
@@ -193,18 +281,17 @@ class _OverviewPageState extends State<OverviewPage>
         RecordBadge(label: '收藏 ${widget.records.length} 条'),
         RecordBadge(label: '在看 ${stats.countStatus(AnimeStatus.watching)} 条'),
         RecordBadge(label: '累计 ${stats.episodes} 集'),
+        if (wide) ...[
+          RecordBadge(label: '重刷 ${stats.rewatchRecords} 条'),
+          RecordBadge(
+            label: '已知观看 ${(stats.knownMinutes / 60).toStringAsFixed(1)} 小时',
+          ),
+        ],
       ],
     ),
   );
 
-  Widget _welcome() => PageHeading(
-    title: '观看总览',
-    subtitle: '查看观看进度与观看节奏',
-    action: FilledButton(onPressed: widget.onAdd, child: const Text('添加动漫')),
-  );
-
   Widget _summary(LibraryStatistics stats) {
-    final colors = Theme.of(context).colorScheme;
     final values = [
       (
         '收藏记录',
@@ -227,168 +314,212 @@ class _OverviewPageState extends State<OverviewPage>
         Icons.schedule,
       ),
     ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: LayoutBuilder(
-        builder: (context, size) {
-          final minWidth = MediaQuery.textScalerOf(context).scale(162);
-          final columns = math.max(
-            1,
-            math.min(5, ((size.maxWidth + 12) / (minWidth + 12)).floor()),
-          );
-          final width = (size.maxWidth - (columns - 1) * 12) / columns;
-          return Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              for (final item in values)
-                SizedBox(
-                  width: width,
-                  child: Card(
-                    margin: EdgeInsets.zero,
-                    child: Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.$1,
-                            style: Theme.of(context).textTheme.labelMedium,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            item.$2,
-                            style: Theme.of(context).textTheme.headlineSmall
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                  letterSpacing: -.5,
-                                ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            item.$3,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  fontSize: 11,
-                                  color: colors.onSurfaceVariant,
-                                ),
-                          ),
-                        ],
-                      ),
+    return MetricStrip(values);
+  }
+
+  Widget _continueWatching(List<AnimeRecord> watching, double available) {
+    final compact = available < 320;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '继续观看',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            TextButton(
+              onPressed: () => widget.onLibrary(AnimeStatus.watching),
+              child: const Text('查看全部在看'),
+            ),
+          ],
+        ),
+        SizedBox(height: compact ? 2 : 8),
+        if (watching.isEmpty)
+          PageStatePanel(
+            title: '暂时没有在看的作品',
+            message: '可以从想看的作品里挑一部。',
+            compact: true,
+            action: TextButton(
+              onPressed: () => widget.onLibrary(AnimeStatus.planToWatch),
+              child: const Text('查看想看'),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, size) {
+              final scale = math.max(
+                1.0,
+                MediaQuery.textScalerOf(context).scale(14) / 14,
+              );
+              // Wide and short windows use horizontal cards. Otherwise preserve
+              // the cover ratio after reserving the heading and progress controls.
+              final target = compact
+                  ? 270.0
+                  : ((available - 164) * 5 / 7).clamp(108.0, 210.0);
+              final count = math.max(
+                1,
+                ((size.maxWidth + 16) / (target * scale + 16)).round(),
+              );
+              final width = (size.maxWidth - (count - 1) * 16) / count;
+              final posterWidth = math.min(width, target * scale);
+              return Wrap(
+                spacing: 16,
+                children: [
+                  for (final record in watching.take(count))
+                    SizedBox(
+                      width: width,
+                      child: _watchingPoster(record, compact, posterWidth),
                     ),
-                  ),
+                ],
+              );
+            },
+          ),
+        SizedBox(height: compact ? 10 : 16),
+      ],
+    );
+  }
+
+  Widget _watchingPoster(AnimeRecord record, bool compact, double posterWidth) {
+    final theme = Theme.of(context);
+    final total = record.metadata.totalEpisodes;
+    final canAdd =
+        !widget.busy.contains(record.uuid) &&
+        (total == null || record.progress < total);
+    final cover = AnimeCover(
+      title: record.metadata.title,
+      url: record.metadata.coverUrl,
+      store: widget.covers,
+      width: compact ? 42 : posterWidth,
+      height: compact ? 60 : posterWidth * 1.4,
+    );
+    final details = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          record.metadata.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleMedium,
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${record.progress} / ${total ?? '?'} 集',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            if (widget.onIncrement != null)
+              IconButton.filledTonal(
+                tooltip: '${record.metadata.title} · 看一集',
+                onPressed: canAdd
+                    ? () => widget.onIncrement!(record.uuid)
+                    : null,
+                icon: const Icon(Icons.add_rounded, size: 20),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        LinearProgressIndicator(
+          value: total != null && total > 0
+              ? (record.progress / total).clamp(0.0, 1.0)
+              : 0,
+          minHeight: 3,
+        ),
+      ],
+    );
+    return Material(
+      key: ValueKey(record.uuid),
+      color: compact ? theme.colorScheme.surface : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => widget.onOpen(record),
+        child: compact
+            ? Padding(
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  children: [
+                    cover,
+                    const SizedBox(width: 12),
+                    Expanded(child: details),
+                  ],
                 ),
-            ],
-          );
-        },
+              )
+            : Column(
+                children: [
+                  cover,
+                  const SizedBox(height: 6),
+                  SizedBox(width: posterWidth, child: details),
+                ],
+              ),
       ),
     );
   }
 
-  Widget _continueWatching(
-    List<AnimeRecord> watching, {
-    int limit = 3,
-  }) => SectionCard(
-    title: '继续观看',
-
-    subtitle: '最近更新的在看记录，点击继续记录进度。',
-    children: [
-      if (watching.isEmpty)
-        const PageStatePanel(
-          title: '下一段故事，等你挑选',
-          message: '暂时没有在看的记录，可以去动漫库挑一部想看的作品。',
-          compact: true,
-        ),
-      for (final a in watching.take(limit))
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(14),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              mouseCursor: WidgetStateMouseCursor.clickable,
-              onTap: () => widget.onOpen(a),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    AnimeCover(
-                      title: a.metadata.title,
-                      url: a.metadata.coverUrl,
-                      store: widget.covers,
-                      width: 46,
-                      height: 66,
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            a.metadata.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${a.progress} / ${a.metadata.totalEpisodes ?? '?'} 集',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const SizedBox(height: 10),
-                          LinearProgressIndicator(
-                            value:
-                                a.metadata.totalEpisodes != null &&
-                                    a.metadata.totalEpisodes! > 0
-                                ? (a.progress / a.metadata.totalEpisodes!)
-                                      .clamp(0.0, 1.0)
-                                : 0,
-                            minHeight: 3,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
+  Widget _chartCard({
+    required String title,
+    required String hint,
+    required bool compact,
+    required List<Widget> children,
+    Widget? action,
+  }) => Card(
+    margin: EdgeInsets.zero,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(minHeight: compact ? 218 : 280),
+      child: Padding(
+        padding: EdgeInsets.all(compact ? 12 : 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 6,
+              spacing: 8,
+              children: [
+                Tooltip(
+                  message: hint,
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
-              ),
+                ?action,
+              ],
             ),
-          ),
+            if (!compact) ...[
+              const SizedBox(height: 6),
+              Text(hint, style: Theme.of(context).textTheme.bodySmall),
+            ],
+            const SizedBox(height: 8),
+            ...children,
+          ],
         ),
-      TextButton(
-        onPressed: () => widget.onLibrary(AnimeStatus.watching),
-        child: const Text('查看全部在看'),
       ),
-    ],
+    ),
   );
 
-  Widget _activity(ActivityStatistics activity) => SectionCard(
+  Widget _activity(ActivityStatistics activity, bool compact) => _chartCard(
     title: '观看趋势',
-
-    subtitle: '仅按已保存的单集观看历史统计，手动填写进度不会补出历史。',
+    compact: compact,
+    hint: '仅按已保存的单集观看历史统计，手动填写进度不会补出历史。',
+    action: AppSegments<ActivityRange>(
+      selected: range,
+      onChanged: (value) => setState(() => range = value),
+      segments: const [
+        ButtonSegment(value: ActivityRange.week, label: Text('近 7 日')),
+        ButtonSegment(value: ActivityRange.month, label: Text('近 30 日')),
+        ButtonSegment(value: ActivityRange.year, label: Text('今年')),
+      ],
+    ),
     children: [
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final item in [
-            (ActivityRange.week, '近 7 日'),
-            (ActivityRange.month, '近 30 日'),
-            (ActivityRange.year, '今年'),
-          ])
-            ChoiceChip(
-              mouseCursor: WidgetStateMouseCursor.clickable,
-              label: Text(item.$2),
-              selected: range == item.$1,
-              onSelected: (_) => setState(() => range = item.$1),
-            ),
-        ],
-      ),
-      const SizedBox(height: 20),
       if (historyLoading)
         const PageStatePanel(title: '正在读取观看趋势', loading: true, compact: true)
       else if (historyError != null) ...[
@@ -413,7 +544,7 @@ class _OverviewPageState extends State<OverviewPage>
             ),
           ],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 8),
         if (activity.events == 0)
           const PageStatePanel(
             title: '这段时间还没有观看历史',
@@ -421,17 +552,23 @@ class _OverviewPageState extends State<OverviewPage>
             compact: true,
           )
         else
-          _BarChart(buckets: activity.buckets, unit: '集'),
+          _BarChart(
+            buckets: activity.buckets,
+            unit: '集',
+            barHeight: compact ? 56 : 88,
+          ),
       ],
     ],
   );
 
-  Widget _statuses(LibraryStatistics stats) => SectionCard(
+  Widget _statuses(LibraryStatistics stats, bool compact) => _chartCard(
+    compact: compact,
     title: '观看状态',
 
-    subtitle: '点击状态，进入对应的动漫库筛选。',
+    hint: '点击状态，进入对应的动漫库筛选。',
     children: [
       _StatusPieChart(
+        compact: compact,
         slices: [
           for (final entry in AnimeStatus.values.indexed)
             _StatusSlice(
@@ -450,48 +587,17 @@ class _OverviewPageState extends State<OverviewPage>
       ),
     ],
   );
-
-  Widget _distribution(
-    String label,
-    int count,
-    int total, {
-    bool percent = false,
-  }) => ChartHoverRegion(
-    message:
-        '$label\n$count 条记录 · ${total == 0 ? 0 : (count / total * 100).round()}%',
-    child: Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text(label)),
-              const SizedBox(width: 12),
-              Text(
-                percent
-                    ? '${total == 0 ? 0 : (count / total * 100).round()}% · $count 条'
-                    : '$count 条',
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          LinearProgressIndicator(
-            value: total == 0 ? 0 : count / total,
-            minHeight: 5,
-            borderRadius: BorderRadius.circular(4),
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
-/// Native bars retain labels/values and scroll instead of shrinking text.
 class _BarChart extends StatelessWidget {
   final List<StatisticBucket> buckets;
   final String unit;
-  const _BarChart({required this.buckets, required this.unit});
+  final double barHeight;
+  const _BarChart({
+    required this.buckets,
+    required this.unit,
+    required this.barHeight,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -530,7 +636,7 @@ class _BarChart extends StatelessWidget {
                               ),
                               const SizedBox(height: 6),
                               SizedBox(
-                                height: 112,
+                                height: barHeight,
                                 child: Align(
                                   alignment: Alignment.bottomCenter,
                                   child: Container(
@@ -538,7 +644,7 @@ class _BarChart extends StatelessWidget {
                                         ? 2
                                         : math.max(
                                             5,
-                                            bucket.count / peak * 112,
+                                            bucket.count / peak * barHeight,
                                           ),
                                     width: 22,
                                     decoration: BoxDecoration(
@@ -585,7 +691,9 @@ class _StatusPieChart extends StatefulWidget {
   final int total;
   final ValueChanged<AnimeStatus> onSelected;
 
+  final bool compact;
   const _StatusPieChart({
+    required this.compact,
     required this.slices,
     required this.total,
     required this.onSelected,
@@ -610,7 +718,10 @@ class _StatusPieChartState extends State<_StatusPieChart> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, size) {
-      final chartSize = math.min(190.0, math.max(140.0, size.maxWidth * .46));
+      final chartSize = math.min(
+        widget.compact ? 156.0 : 190.0,
+        math.max(116.0, size.maxWidth * .46),
+      );
       final activeSlice = slices
           .where((slice) => slice.status == hovered)
           .firstOrNull;
@@ -700,7 +811,7 @@ class _StatusPieChartState extends State<_StatusPieChart> {
             ),
         ],
       );
-      if (size.maxWidth < 360) {
+      if (size.maxWidth < 260 * MediaQuery.textScalerOf(context).scale(1)) {
         return Column(children: [chart, const SizedBox(height: 12), legend]);
       }
       return Row(

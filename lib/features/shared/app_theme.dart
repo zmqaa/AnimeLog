@@ -2,6 +2,122 @@ import 'package:flutter/material.dart';
 
 import 'app_appearance.dart';
 
+// Match the bottom-navigation layout, including narrow desktop windows.
+bool usesMobileLayout(BuildContext context) =>
+    MediaQuery.sizeOf(context).width < 840;
+
+/// Reveal the shortcut only when scrolling back toward the filters.
+class ScrollToTop extends StatefulWidget {
+  final Widget child;
+  const ScrollToTop({super.key, required this.child});
+
+  @override
+  State<ScrollToTop> createState() => _ScrollToTopState();
+}
+
+class _ScrollToTopState extends State<ScrollToTop> {
+  ScrollableState? target;
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final metrics = notification.metrics;
+    final delta = notification is ScrollUpdateNotification
+        ? notification.scrollDelta
+        : null;
+    if (metrics.pixels <= metrics.viewportDimension || (delta ?? 0) > 0) {
+      if (target != null) setState(() => target = null);
+    } else if (delta != null && delta < 0 && target == null) {
+      final scrollable = notification.context
+          ?.findAncestorStateOfType<ScrollableState>();
+      if (scrollable != null) setState(() => target = scrollable);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!usesMobileLayout(context)) return widget.child;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: widget.child,
+        ),
+        if (target?.mounted == true)
+          Positioned(
+            right: 12,
+            bottom: 16,
+            child: FloatingActionButton.small(
+              heroTag: null,
+              tooltip: '回到顶部',
+              onPressed: () {
+                final state = target;
+                setState(() => target = null);
+                if (state == null || !state.mounted) return;
+                if (MediaQuery.disableAnimationsOf(context)) {
+                  state.position.jumpTo(0);
+                } else {
+                  state.position.animateTo(
+                    0,
+                    duration: const Duration(milliseconds: 300),
+                    curve: Curves.easeOut,
+                  );
+                }
+              },
+              child: const Icon(Icons.arrow_upward_rounded),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class MobileHeading extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final Widget action;
+  const MobileHeading({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.action,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: LayoutBuilder(
+      builder: (context, size) {
+        final text = Theme.of(context).textTheme;
+        final heading = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: text.titleLarge),
+            if (subtitle != null) Text(subtitle!, style: text.bodySmall),
+          ],
+        );
+        if (size.maxWidth < MediaQuery.textScalerOf(context).scale(300)) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 6,
+            children: [heading, action],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: heading),
+            const SizedBox(width: 6),
+            action,
+          ],
+        );
+      },
+    ),
+  );
+}
+
 ThemeData animeLogTheme({
   Brightness brightness = Brightness.light,
   AppAccent accent = AppAccent.teal,
@@ -12,53 +128,44 @@ ThemeData animeLogTheme({
     brightness: brightness,
   );
   final teal = accent == AppAccent.teal;
-  final colors =
-      ColorScheme.fromSeed(
-        seedColor: accent.seed,
-        brightness: brightness,
-      ).copyWith(
-        primary: teal
-            ? (dark ? const Color(0xff7bd8bc) : accent.seed)
-            : seeded.primary,
-        onPrimary: teal
-            ? (dark ? const Color(0xff07382d) : Colors.white)
-            : seeded.onPrimary,
-        primaryContainer: !teal
-            ? seeded.primaryContainer
-            : dark
-            ? const Color(0xff183c34)
-            : const Color(0xffe2f3ed),
-        onPrimaryContainer: !teal
-            ? seeded.onPrimaryContainer
-            : dark
-            ? const Color(0xffa2e6cf)
-            : const Color(0xff145345),
-        surface: dark ? const Color(0xff192220) : Colors.white,
-        onSurface: dark ? const Color(0xffe5eeea) : const Color(0xff202d29),
-        onSurfaceVariant: dark
-            ? const Color(0xffa2b4ac)
-            : const Color(0xff65766e),
-        surfaceContainerLowest: dark ? const Color(0xff111916) : Colors.white,
-        surfaceContainerLow: dark
-            ? const Color(0xff16201c)
-            : const Color(0xfff8faf9),
-        surfaceContainer: dark
-            ? const Color(0xff202c26)
-            : const Color(0xfff0f4f2),
-        surfaceContainerHigh: dark
-            ? const Color(0xff28362f)
-            : const Color(0xffeaf0ec),
-        surfaceContainerHighest: dark
-            ? const Color(0xff324239)
-            : const Color(0xffe3eae6),
-        outline: dark ? const Color(0xff789087) : const Color(0xff889c93),
-        outlineVariant: dark
-            ? const Color(0xff304239)
-            : const Color(0xffe1e8e4),
-      );
-  final background = dark ? const Color(0xff101815) : const Color(0xfff4f7f5);
+  final colors = seeded.copyWith(
+    primary: teal
+        ? (dark ? const Color(0xff7de1c8) : accent.seed)
+        : seeded.primary,
+    onPrimary: teal
+        ? (dark ? const Color(0xff07382d) : Colors.white)
+        : seeded.onPrimary,
+    primaryContainer: !teal
+        ? seeded.primaryContainer
+        : dark
+        ? const Color(0xff183c34)
+        : const Color(0xffe2f3ed),
+    onPrimaryContainer: !teal
+        ? seeded.onPrimaryContainer
+        : dark
+        ? const Color(0xffa2e6cf)
+        : const Color(0xff145345),
+    surfaceTint: Colors.transparent,
+    surface: dark ? const Color(0xff1b1d22) : Colors.white,
+    onSurface: dark ? const Color(0xfff1f2f6) : const Color(0xff1c2029),
+    onSurfaceVariant: dark ? const Color(0xffadb2bf) : const Color(0xff606777),
+    surfaceContainerLowest: dark ? const Color(0xff101115) : Colors.white,
+    surfaceContainerLow: dark
+        ? const Color(0xff212329)
+        : const Color(0xffeff1f5),
+    surfaceContainer: dark ? const Color(0xff272a31) : const Color(0xffe9ecf2),
+    surfaceContainerHigh: dark
+        ? const Color(0xff30333b)
+        : const Color(0xffe3e7ee),
+    surfaceContainerHighest: dark
+        ? const Color(0xff393e48)
+        : const Color(0xffdbe0e9),
+    outline: dark ? const Color(0xff858c9c) : const Color(0xff858d9d),
+    outlineVariant: dark ? const Color(0xff333640) : const Color(0xffdfe3eb),
+  );
+  final background = dark ? const Color(0xff121317) : const Color(0xfff7f8fb);
   final border = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(11),
     borderSide: BorderSide.none,
   );
   final cursor = WidgetStateProperty.resolveWith<MouseCursor>(
@@ -162,10 +269,7 @@ ThemeData animeLogTheme({
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       margin: const EdgeInsets.only(bottom: 16),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: BorderSide(color: colors.outlineVariant.withValues(alpha: .8)),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       clipBehavior: Clip.antiAlias,
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -174,7 +278,15 @@ ThemeData animeLogTheme({
       border: border,
       enabledBorder: border,
       focusedBorder: border.copyWith(
-        borderSide: BorderSide(color: colors.primary, width: 2),
+        borderSide: BorderSide(
+          color: colors.primary.withValues(alpha: .7),
+          width: 1.5,
+        ),
+      ),
+      prefixIconColor: WidgetStateColor.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? colors.primary
+            : colors.onSurfaceVariant,
       ),
       errorBorder: border.copyWith(borderSide: BorderSide(color: colors.error)),
       focusedErrorBorder: border.copyWith(
@@ -196,15 +308,19 @@ ThemeData animeLogTheme({
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        iconSize: 18,
+        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
       ).merge(feedback(colors.onPrimary)),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        side: BorderSide(color: colors.outlineVariant),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        side: BorderSide.none,
+        backgroundColor: colors.surfaceContainerLow,
+        foregroundColor: colors.onSurface,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
       ).merge(feedback(colors.primary)),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -215,39 +331,42 @@ ThemeData animeLogTheme({
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        hoverColor: colors.primary.withValues(alpha: .13),
+        focusColor: colors.primary.withValues(alpha: .18),
+        highlightColor: colors.primary.withValues(alpha: .22),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ).merge(feedback(colors.primary)),
     ),
-    segmentedButtonTheme: SegmentedButtonThemeData(
-      style: ButtonStyle(
-        mouseCursor: cursor,
-        minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      ),
-    ),
     chipTheme: ChipThemeData(
-      backgroundColor: colors.surface,
+      backgroundColor: colors.surfaceContainerLow,
       selectedColor: colors.primaryContainer,
-      side: WidgetStateBorderSide.resolveWith(
-        (states) => BorderSide(
-          color: states.contains(WidgetState.selected)
-              ? colors.primary.withValues(alpha: .35)
-              : colors.outlineVariant,
-        ),
-      ),
+      side: WidgetStateBorderSide.resolveWith((states) {
+        if (states.contains(WidgetState.focused)) {
+          return BorderSide(color: colors.primary, width: 1.5);
+        }
+        return BorderSide.none;
+      }),
       labelStyle: TextStyle(
-        fontSize: 12,
-        color: colors.onSurface,
+        fontSize: 13,
+        color: WidgetStateColor.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return colors.onSurface.withValues(alpha: .38);
+          }
+          if (states.contains(WidgetState.selected)) {
+            return colors.onPrimaryContainer;
+          }
+          return colors.onSurfaceVariant;
+        }),
         fontWeight: FontWeight.w500,
       ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      secondaryLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
       showCheckmark: false,
     ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 72,
+      height: 68,
       backgroundColor: colors.surface,
       indicatorColor: colors.primaryContainer,
       elevation: 0,
@@ -328,6 +447,14 @@ ThemeData animeLogTheme({
   );
 }
 
+ButtonStyle destructiveActionStyle(BuildContext context) {
+  final colors = Theme.of(context).colorScheme;
+  return FilledButton.styleFrom(
+    backgroundColor: colors.error,
+    foregroundColor: colors.onError,
+  );
+}
+
 /// Compact, responsive feedback shared by every page. Keep the native snackbar
 /// lifecycle, accessibility announcements and action handling.
 SnackBar appSnackBar(
@@ -405,8 +532,8 @@ class SectionCard extends StatelessWidget {
             MediaQuery.sizeOf(context).width < 600 ? 18 : 22,
             22,
           ),
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          children: children,
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [_SectionBody(children: children)],
         ),
       );
     }
@@ -441,6 +568,34 @@ class SectionCard extends StatelessWidget {
     );
   }
 }
+
+// ExpansionTile stores a bool under its PageStorageKey. Keep the scroll
+// offsets of SelectableText and TextField out of that same storage entry.
+class _SectionBody extends StatefulWidget {
+  final List<Widget> children;
+  const _SectionBody({required this.children});
+
+  @override
+  State<_SectionBody> createState() => _SectionBodyState();
+}
+
+class _SectionBodyState extends State<_SectionBody> {
+  final _bucket = PageStorageBucket();
+
+  @override
+  Widget build(BuildContext context) => PageStorage(
+    bucket: _bucket,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: widget.children,
+    ),
+  );
+}
+
+/// Shared origin for the six primary pages, measured after the navigation rail.
+EdgeInsets pageInsets(double width) =>
+    EdgeInsets.fromLTRB(width < 600 ? 16 : 32, 20, width < 600 ? 16 : 32, 24);
 
 class PageHeading extends StatelessWidget {
   final String title;
@@ -488,8 +643,8 @@ class PageHeading extends StatelessWidget {
             ),
           ],
         );
-        if (size.maxWidth < 460 ||
-            MediaQuery.textScalerOf(context).scale(1) > 1.4) {
+        if (size.maxWidth < (compact ? 340 : 460) ||
+            MediaQuery.textScalerOf(context).scale(14) > (compact ? 16 : 19)) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

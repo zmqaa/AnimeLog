@@ -35,7 +35,7 @@ class _MangaLookupPanelState extends State<MangaLookupPanel> {
     super.dispose();
   }
 
-  Future<void> _lookup() async {
+  Future<void> _lookup({bool useAi = false}) async {
     final input = query.text.trim();
     if (input.isEmpty || busy) return;
     final request = RequestScope();
@@ -51,6 +51,7 @@ class _MangaLookupPanelState extends State<MangaLookupPanel> {
       final found = await widget.intake.lookup(
         input,
         request,
+        useAi: useAi,
         onStage: (value) {
           if (mounted && identical(scope, request)) {
             setState(() => stage = value);
@@ -100,7 +101,7 @@ class _MangaLookupPanelState extends State<MangaLookupPanel> {
   @override
   Widget build(BuildContext context) => FormPanel(
     title: '添加漫画',
-    subtitle: '先从 Bangumi 找到真实候选，卷数和章节数仅作为可修改的来源资料。',
+    subtitle: '直接查 Bangumi 无需 AI 或 API Key。也可以用 AI 辅助选择候选。',
     onSave: _continue,
     saveLabel: selected == null ? '选择候选后继续' : '继续填写',
     child: Column(
@@ -117,6 +118,7 @@ class _MangaLookupPanelState extends State<MangaLookupPanel> {
               onChanged: (_) => setState(() {}),
               onSubmitted: (_) => _lookup(),
               decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search_rounded),
                 labelText: '漫画名称',
                 hintText: '例如：葬送的芙莉莲',
               ),
@@ -129,7 +131,14 @@ class _MangaLookupPanelState extends State<MangaLookupPanel> {
                 FilledButton.icon(
                   onPressed: busy || query.text.trim().isEmpty ? null : _lookup,
                   icon: const Icon(Icons.search_rounded),
-                  label: const Text('查询资料'),
+                  label: const Text('查 Bangumi'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: busy || query.text.trim().isEmpty
+                      ? null
+                      : () => _lookup(useAi: true),
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  label: const Text('AI 辅助选择'),
                 ),
                 if (busy)
                   TextButton(

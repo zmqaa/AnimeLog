@@ -423,10 +423,11 @@ class FormPanel extends StatelessWidget {
                       ),
                       const SizedBox(width: 16),
                       Expanded(
-                        child: FilledButton(
+                        child: FilledButton.icon(
                           key: saveKey,
                           onPressed: onSave,
-                          child: Text(saveLabel),
+                          icon: const Icon(Icons.check_rounded),
+                          label: Text(saveLabel),
                         ),
                       ),
                     ],

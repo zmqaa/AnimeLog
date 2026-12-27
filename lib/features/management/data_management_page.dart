@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../shared/form_controls.dart';
@@ -11,6 +13,8 @@ import '../../core/api/ai_intake.dart';
 import '../detail/detail_page.dart';
 import '../library/library_controller.dart';
 import '../shared/app_theme.dart';
+import '../shared/sort_button.dart';
+import '../shared/app_segments.dart';
 import '../shared/page_state.dart';
 import '../shared/pagination.dart';
 import '../shared/watch_history_dialog.dart';
@@ -54,7 +58,6 @@ class DataManagementPage extends StatefulWidget {
 class _DataManagementPageState extends State<DataManagementPage> {
   late final c = LibraryController(
     widget.useCases.records,
-    pageSize: managementPageSize,
     subscribeToRepository: false,
     initialRecords: widget.records,
   );
@@ -64,7 +67,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
   bool get historyLoading => widget.historyLoading;
   Object? get historyError => widget.historyError;
   _ManagementTab tab = _ManagementTab.records;
-  int historyPage = 0;
+  int historyOffset = 0;
   String? selectedHistory;
   String? selectedRecord;
   final Set<String> busy = {};
@@ -198,9 +201,11 @@ class _DataManagementPageState extends State<DataManagementPage> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('取消'),
           ),
-          FilledButton(
+          FilledButton.icon(
+            style: destructiveActionStyle(context),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('确认撤销'),
+            icon: const Icon(Icons.undo_rounded),
+            label: const Text('确认撤销'),
           ),
         ],
       ),
@@ -230,9 +235,11 @@ class _DataManagementPageState extends State<DataManagementPage> {
               onPressed: () => Navigator.pop(context, false),
               child: const Text('取消'),
             ),
-            FilledButton(
+            FilledButton.icon(
+              style: destructiveActionStyle(context),
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('删除记录'),
+              icon: const Icon(Icons.delete_outline_rounded),
+              label: const Text('删除记录'),
             ),
           ],
         ),
@@ -255,9 +262,9 @@ class _DataManagementPageState extends State<DataManagementPage> {
       selectedRecord = null;
     });
     if (tab == _ManagementTab.records) {
-      c.selectPage(value);
+      c.selectOffset(value);
     } else {
-      setState(() => historyPage = value);
+      setState(() => historyOffset = value);
     }
     if (scroll.hasClients) scroll.jumpTo(0);
   }
@@ -280,22 +287,20 @@ class _DataManagementPageState extends State<DataManagementPage> {
       final isHistory = tab == _ManagementTab.history;
       final records = c.visible;
       final total = isHistory ? events.length : records.length;
-      final page = isHistory
-          ? boundedPage(historyPage, total, managementPageSize)
-          : c.page;
-      final pageRecords = records
-          .skip(page * managementPageSize)
-          .take(managementPageSize)
-          .toList();
-      final pageEvents = events
-          .skip(page * managementPageSize)
-          .take(managementPageSize)
-          .toList();
+      final selectedIndex = isHistory
+          ? events.indexWhere((event) => event.uuid == selectedHistory)
+          : records.indexWhere((record) => record.uuid == selectedRecord);
+      final offset = selectedIndex >= 0
+          ? selectedIndex
+          : (isHistory ? historyOffset : c.pageOffset);
       final loading = widget.recordsLoading || (isHistory && historyLoading);
       final error = widget.recordsError ?? (isHistory ? historyError : null);
       return LayoutBuilder(
         builder: (context, size) {
-          final inset = size.maxWidth < 600 ? 16.0 : 32.0;
+          final padding = size.maxHeight < 820
+              ? const EdgeInsets.all(12)
+              : pageInsets(size.maxWidth);
+          final inset = padding.left;
           final inspector =
               size.maxWidth >= 1000 &&
               MediaQuery.textScalerOf(context).scale(1) <= 1.3;
@@ -303,14 +308,15 @@ class _DataManagementPageState extends State<DataManagementPage> {
           final wideRows =
               tableWidth >= 580 &&
               MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+          final mobile = usesMobileLayout(context);
           final list = _recordList(
             isHistory: isHistory,
             loading: loading,
             error: error,
             total: total,
-            page: page,
-            records: pageRecords,
-            events: pageEvents,
+            offset: offset,
+            records: records,
+            events: events,
             recordsByUuid: recordsByUuid,
             wide: wideRows,
             inspector: inspector,
@@ -328,55 +334,69 @@ class _DataManagementPageState extends State<DataManagementPage> {
               ),
             ],
           );
-          if (isHistory) {
-            final selected = pageEvents
-                .where((event) => event.uuid == selectedHistory)
-                .firstOrNull;
-            if (selected != null) {
+          if (selectedIndex >= 0) {
+            if (isHistory) {
+              final event = events[selectedIndex];
               side = _inspectorPanel(
-                recordsByUuid[selected.animeUuid]!,
-                event: selected,
+                recordsByUuid[event.animeUuid]!,
+                event: event,
               );
+            } else {
+              side = _inspectorPanel(records[selectedIndex]);
             }
-          } else {
-            final selected = pageRecords
-                .where((record) => record.uuid == selectedRecord)
-                .firstOrNull;
-            if (selected != null) side = _inspectorPanel(selected);
           }
+          final tabs = SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: AppSegments<_ManagementTab>(
+              key: const Key('management-tabs'),
+
+              segments: const [
+                ButtonSegment(
+                  value: _ManagementTab.records,
+                  icon: Icon(Icons.movie_outlined),
+                  label: Text('番剧记录'),
+                ),
+                ButtonSegment(
+                  value: _ManagementTab.history,
+                  icon: Icon(Icons.history_rounded),
+                  label: Text('观看历史'),
+                ),
+              ],
+              selected: tab,
+              onChanged: (value) {
+                setState(() {
+                  tab = value;
+                  selectedHistory = null;
+                  selectedRecord = null;
+                });
+                if (scroll.hasClients) scroll.jumpTo(0);
+              },
+            ),
+          );
           return Padding(
-            padding: EdgeInsets.fromLTRB(inset, 24, inset, 0),
+            padding: padding.copyWith(bottom: 0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const PageHeading(title: '数据管理', subtitle: '管理番剧条目和观看记录'),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: SegmentedButton<_ManagementTab>(
-                    key: const Key('management-tabs'),
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(
-                        value: _ManagementTab.records,
-                        label: Text('番剧记录'),
-                      ),
-                      ButtonSegment(
-                        value: _ManagementTab.history,
-                        label: Text('观看历史'),
-                      ),
-                    ],
-                    selected: {tab},
-                    onSelectionChanged: (value) {
-                      setState(() {
-                        tab = value.single;
-                        selectedHistory = null;
-                        selectedRecord = null;
-                      });
-                      if (scroll.hasClients) scroll.jumpTo(0);
-                    },
-                  ),
-                ),
-                const SizedBox(height: 20),
+                if (mobile && MediaQuery.viewInsetsOf(context).bottom == 0)
+                  MobileHeading(
+                    title: '数据管理',
+                    subtitle: '共 $total 条',
+                    action: tabs,
+                  )
+                else if (!mobile) ...[
+                  if (size.maxHeight >= 420 &&
+                      MediaQuery.viewInsetsOf(context).bottom == 0)
+                    PageHeading(
+                      compact: true,
+                      title: '数据管理',
+                      subtitle: isHistory
+                          ? '已筛选出 $total 条观看历史'
+                          : '已筛选出 $total 条动漫记录',
+                    ),
+                  tabs,
+                  const SizedBox(height: 12),
+                ],
                 Expanded(
                   child: inspector
                       ? Row(
@@ -393,7 +413,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
                             ),
                           ],
                         )
-                      : list,
+                      : ScrollToTop(child: list),
                 ),
               ],
             ),
@@ -408,7 +428,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
     required bool loading,
     required Object? error,
     required int total,
-    required int page,
+    required int offset,
     required List<AnimeRecord> records,
     required List<WatchHistoryRecord> events,
     required Map<String, AnimeRecord> recordsByUuid,
@@ -420,6 +440,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
       primary: false,
       controller: scroll,
       key: const Key('data-management-scroll'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverToBoxAdapter(
           child: Column(
@@ -442,55 +463,62 @@ class _DataManagementPageState extends State<DataManagementPage> {
                 onChanged: (value) {
                   c.search(value);
                   setState(() {
-                    historyPage = 0;
+                    historyOffset = 0;
                     selectedHistory = null;
                     selectedRecord = null;
                   });
                 },
                 textInputAction: TextInputAction.search,
               ),
-              const SizedBox(height: 16),
+              SizedBox(height: usesMobileLayout(context) ? 4 : 16),
               if (!isHistory) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    ChoiceChip(
-                      mouseCursor: WidgetStateMouseCursor.clickable,
-                      label: const Text('全部状态'),
-                      selected: c.filter == null,
-                      onSelected: (_) => _filter(null),
-                    ),
-                    for (final status in AnimeStatus.values)
-                      ChoiceChip(
-                        mouseCursor: WidgetStateMouseCursor.clickable,
-                        label: Text(statusLabel(status)),
-                        selected: c.filter == status,
-                        onSelected: (_) => _filter(status),
-                      ),
-                    PopupMenuButton<LibrarySort>(
-                      tooltip: '排序',
-                      initialValue: c.sort,
-                      onSelected: (sort) {
+                Builder(
+                  builder: (context) {
+                    final mobile = usesMobileLayout(context);
+                    final sortButton = SortButton<LibrarySort>(
+                      selected: c.sort,
+                      values: LibrarySort.values,
+                      label: sortLabel,
+                      onChanged: (sort) {
                         c.selectSort(sort);
                         setState(() => selectedRecord = null);
                       },
-                      itemBuilder: (_) => [
-                        for (final sort in LibrarySort.values)
-                          PopupMenuItem(
-                            value: sort,
-                            child: Text(sortLabel(sort)),
+                    );
+                    final filters = Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ChoiceChip(
+                          mouseCursor: WidgetStateMouseCursor.clickable,
+                          label: const Text('全部状态'),
+                          selected: c.filter == null,
+                          onSelected: (_) => _filter(null),
+                        ),
+                        for (final status in AnimeStatus.values)
+                          ChoiceChip(
+                            mouseCursor: WidgetStateMouseCursor.clickable,
+                            label: Text(statusLabel(status)),
+                            selected: c.filter == status,
+                            onSelected: (_) => _filter(status),
                           ),
+                        if (!mobile) sortButton,
                       ],
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text('排序：${sortLabel(c.sort)}'),
+                    );
+                    if (!mobile) return filters;
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          sortButton,
+                          const SizedBox(width: 8),
+                          filters,
+                        ],
                       ),
-                    ),
-                  ],
+                    );
+                  },
                 ),
-                const SizedBox(height: 16),
+                SizedBox(height: usesMobileLayout(context) ? 6 : 16),
               ],
             ],
           ),
@@ -544,57 +572,105 @@ class _DataManagementPageState extends State<DataManagementPage> {
                     ),
             ),
           )
-        else
-          SliverToBoxAdapter(
-            child: Container(
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
+        else if (usesMobileLayout(context))
+          MobilePageSliver(
+            total: total,
+            offset: offset,
+            onOffsetChanged: _changePage,
+            buildSliver: (start, count) => SliverList.separated(
+              itemCount: count,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, index) => ColoredBox(
                 color: Theme.of(context).colorScheme.surface,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-              ),
-              child: Column(
-                children: [
-                  if (wide) ...[
-                    _tableHeader(isHistory),
-                    const Divider(height: 1),
-                  ],
-                  if (isHistory)
-                    for (final item in events.indexed) ...[
-                      if (item.$1 > 0) const Divider(height: 1),
-                      _historyRow(
-                        recordsByUuid[item.$2.animeUuid]!,
-                        item.$2,
+                child: isHistory
+                    ? _historyRow(
+                        recordsByUuid[events[start + index].animeUuid]!,
+                        events[start + index],
                         wide,
-                        inspector,
-                      ),
-                    ]
-                  else
-                    for (final item in records.indexed) ...[
-                      if (item.$1 > 0) const Divider(height: 1),
-                      _recordRow(item.$2, wide, inspector),
-                    ],
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    child: PaginationControls(
-                      total: total,
-                      page: page,
-                      pageSize: managementPageSize,
-                      onChanged: _changePage,
-                      alignEnd: true,
-                    ),
-                  ),
-                ],
+                        false,
+                      )
+                    : _recordRow(records[start + index], wide, false),
               ),
             ),
+          )
+        else
+          SliverLayoutBuilder(
+            builder: (context, constraints) {
+              final scale = math.max(
+                1.0,
+                MediaQuery.textScalerOf(context).scale(14) / 14,
+              );
+              final remaining =
+                  constraints.viewportMainAxisExtent -
+                  constraints.precedingScrollExtent;
+              final pager = PaginationControls.reservedHeight(
+                constraints.crossAxisExtent - 34,
+                scale,
+              );
+              // Include the table border, dividers and a small bottom gutter.
+              final available =
+                  remaining - pager - (wide ? 40 * scale : 0) - 12;
+              final rowHeight =
+                  (wide
+                      ? 57.0
+                      : isHistory
+                      ? 88.0
+                      : 98.0) *
+                  scale;
+              final pageSize = math.max(1, (available / rowHeight).floor());
+              final page = boundedPage(offset ~/ pageSize, total, pageSize);
+              final start = page * pageSize;
+              return SliverToBoxAdapter(
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      if (wide) ...[
+                        _tableHeader(isHistory),
+                        const Divider(height: 1),
+                      ],
+                      if (isHistory)
+                        for (final item
+                            in events.skip(start).take(pageSize).indexed) ...[
+                          if (item.$1 > 0) const Divider(height: 1),
+                          _historyRow(
+                            recordsByUuid[item.$2.animeUuid]!,
+                            item.$2,
+                            wide,
+                            inspector,
+                          ),
+                        ]
+                      else
+                        for (final item
+                            in records.skip(start).take(pageSize).indexed) ...[
+                          if (item.$1 > 0) const Divider(height: 1),
+                          _recordRow(item.$2, wide, inspector),
+                        ],
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: PaginationControls(
+                          compact: true,
+                          total: total,
+                          page: page,
+                          pageSize: pageSize,
+                          onChanged: (value) => _changePage(value * pageSize),
+                          alignEnd: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
-        const SliverToBoxAdapter(child: SizedBox(height: 24)),
       ],
     ),
   );
@@ -603,7 +679,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
     search.clear();
     c.resetFilters();
     setState(() {
-      historyPage = 0;
+      historyOffset = 0;
       selectedHistory = null;
       selectedRecord = null;
     });
@@ -616,7 +692,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
 
   Widget _tableHeader(bool isHistory) => Container(
     color: Theme.of(context).colorScheme.surfaceContainerLow,
-    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
     child: DefaultTextStyle(
       style: Theme.of(context).textTheme.bodySmall!,
       child: Row(
@@ -635,17 +711,23 @@ class _DataManagementPageState extends State<DataManagementPage> {
   Widget _title(AnimeRecord record, {String? subtitle}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        record.metadata.title,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.titleSmall,
+      Tooltip(
+        message: [
+          record.metadata.title,
+          ?(subtitle ?? record.metadata.originalTitle),
+        ].join('\n'),
+        child: Text(
+          record.metadata.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
       ),
       if (subtitle != null || record.metadata.originalTitle != null) ...[
-        const SizedBox(height: 6),
+        const SizedBox(height: 2),
         Text(
           subtitle ?? record.metadata.originalTitle!,
-          maxLines: 2,
+          maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.bodySmall,
         ),
@@ -659,6 +741,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
     bool inspector,
   ) => _rowSurface(
     rowKey: Key('manage-record-${record.uuid}'),
+    compact: wide,
     selected: selectedRecord == record.uuid,
     onTap: () {
       setState(() => selectedRecord = record.uuid);
@@ -683,14 +766,12 @@ class _DataManagementPageState extends State<DataManagementPage> {
               ),
             ],
           )
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        : Row(
             children: [
-              Row(children: [Expanded(child: _title(record))]),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 16,
-                runSpacing: 8,
+              Expanded(child: _title(record)),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   RecordBadge(label: statusLabel(record.status)),
                   Text(
@@ -710,6 +791,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
     bool inspector,
   ) => _rowSurface(
     rowKey: Key('manage-history-${event.uuid}'),
+    compact: wide,
     selected: selectedHistory == event.uuid,
     onTap: () {
       setState(() => selectedHistory = event.uuid);
@@ -744,7 +826,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 6),
               Text(
                 historyMomentLabel(event),
                 style: Theme.of(context).textTheme.bodySmall,
@@ -754,6 +836,7 @@ class _DataManagementPageState extends State<DataManagementPage> {
   );
 
   Widget _rowSurface({
+    required bool compact,
     required Key rowKey,
     required bool selected,
     required VoidCallback onTap,
@@ -769,7 +852,16 @@ class _DataManagementPageState extends State<DataManagementPage> {
         key: rowKey,
         mouseCursor: WidgetStateMouseCursor.clickable,
         onTap: onTap,
-        child: Padding(padding: const EdgeInsets.all(18), child: child),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: compact ? 7 : 10,
+            ),
+            child: child,
+          ),
+        ),
       ),
     ),
   );

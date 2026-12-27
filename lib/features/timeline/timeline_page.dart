@@ -12,10 +12,13 @@ import '../../core/domain/quick_record_models.dart';
 import '../library/library_controller.dart';
 import '../shared/anime_cover.dart';
 import '../shared/app_theme.dart';
+import '../shared/sort_button.dart';
+import '../shared/app_segments.dart';
+import '../shared/metric_strip.dart';
 import '../shared/page_state.dart';
 import '../shared/pagination.dart';
 
-enum _TimelineViewMode { timeline, list }
+enum _TimelineViewMode { timeline, list, works }
 
 enum _TimelineGrouping { day, week, month }
 
@@ -24,7 +27,7 @@ enum _TimelineSort { newest, oldest }
 /// A reading-friendly history page for both desktop and narrow screens.
 ///
 /// The desktop layout keeps the recent-work ranking alongside the timeline;
-/// on Android that same panel naturally moves below the records.
+/// narrow screens offer the same works as a separate view.
 class TimelinePage extends StatefulWidget {
   final List<AnimeRecord> records;
   final List<WatchHistoryRecord> history;
@@ -62,39 +65,27 @@ class _TimelinePageState extends State<TimelinePage> {
   Object? get historyError => widget.historyError;
   bool get historyLoading => widget.historyLoading;
   ActivityRange range = ActivityRange.week;
+  bool showStats = false;
   _TimelineViewMode viewMode = _TimelineViewMode.timeline;
   _TimelineGrouping grouping = _TimelineGrouping.day;
   _TimelineSort sort = _TimelineSort.newest;
   final search = TextEditingController();
-  static const _historyPageSize = 4;
-  static const _recentPageSize = 10;
-  int historyPage = 0;
-  int recentPage = 0;
+  final _scroll = ScrollController();
+  // Store item offsets so resizing keeps the previous page's first item in view.
+  int historyOffset = 0;
+  int recentOffset = 0;
   String? selectedDate;
-  final historyAnchor = GlobalKey();
 
   void _resetPages() {
-    historyPage = 0;
-    recentPage = 0;
-  }
-
-  void _changeHistoryPage(int value) {
-    setState(() => historyPage = value);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final anchor = historyAnchor.currentContext;
-      if (anchor != null && mounted) {
-        Scrollable.ensureVisible(
-          anchor,
-          duration: const Duration(milliseconds: 180),
-        );
-      }
-    });
+    historyOffset = 0;
+    recentOffset = 0;
   }
 
   void _retry() => widget.onRetryHistory?.call();
 
   @override
   void dispose() {
+    _scroll.dispose();
     search.dispose();
     super.dispose();
   }
@@ -123,38 +114,132 @@ class _TimelinePageState extends State<TimelinePage> {
     final recordsByUuid = {
       for (final record in widget.records) record.uuid: record,
     };
-    final events = _filteredEvents(recordsByUuid);
-    historyPage = boundedPage(historyPage, events.length, _historyPageSize);
-    final allEvents = history
-        .where((event) => recordsByUuid.containsKey(event.animeUuid))
-        .toList();
-    final activity = ActivityStatistics.fromHistory(
-      allEvents,
-      range,
-      DateTime.now(),
-    );
-
+    final events = showStats
+        ? history
+              .where((event) => recordsByUuid.containsKey(event.animeUuid))
+              .toList()
+        : _filteredEvents(recordsByUuid);
     return LayoutBuilder(
       builder: (context, size) {
-        final inset = size.maxWidth < 600 ? 20.0 : 32.0;
-        final wide =
-            size.maxWidth >= 1080 &&
-            MediaQuery.textScalerOf(context).scale(1) <= 1.4;
-        final content = ListView(
+        final scale = math.max(
+          1.0,
+          MediaQuery.textScalerOf(context).scale(14) / 14,
+        );
+        final tight =
+            !showStats && (size.maxHeight < 820 || size.maxWidth < 1150);
+        final padding = tight
+            ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
+            : pageInsets(size.maxWidth);
+        final width = size.maxWidth - padding.horizontal;
+        final sideWidth = math.max(320 * scale, (width - 16) / 3);
+        // Keep a usable title column and enough room for the works pager.
+        final wide = width - sideWidth - 16 >= 500 * scale;
+        final worksOnly = !wide && viewMode == _TimelineViewMode.works;
+        final mobile = usesMobileLayout(context);
+        final content = CustomScrollView(
+          controller: _scroll,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           primary: false,
-          key: const PageStorageKey('timeline-scroll'),
-          padding: EdgeInsets.fromLTRB(inset, 28, inset, 32),
-          children: [
-            const PageHeading(title: '观看时间轴', subtitle: '按观看日期回顾作品与进度。'),
-            _summaryCards(allEvents),
-            _trend(activity, allEvents),
-            _heatmap(allEvents),
-            _historySection(events, recordsByUuid, wide: wide),
+          key: ValueKey((showStats, worksOnly)),
+          physics: const ClampingScrollPhysics(),
+          slivers: [
+            SliverPadding(
+              padding: padding,
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Builder(
+                      builder: (context) {
+                        final tabs = AppSegments<bool>(
+                          segments: const [
+                            ButtonSegment(
+                              value: false,
+                              icon: Icon(Icons.history_rounded),
+                              label: Text('记录'),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              icon: Icon(Icons.insights_rounded),
+                              label: Text('统计'),
+                            ),
+                          ],
+                          selected: showStats,
+                          onChanged: (value) =>
+                              setState(() => showStats = value),
+                        );
+                        if (mobile) {
+                          return MobileHeading(
+                            title: '时间轴',
+                            subtitle: showStats
+                                ? '观看统计'
+                                : '共 ${events.length} 条',
+                            action: tabs,
+                          );
+                        }
+                        return PageHeading(
+                          title: '观看时间轴',
+                          compact: true,
+                          subtitle: showStats
+                              ? '统计全部有日期的观看记录'
+                              : '按日期回顾，也可以搜索作品或集数',
+                          action: tabs,
+                        );
+                      },
+                    ),
+                  ),
+                  if (showStats)
+                    SliverToBoxAdapter(child: _summaryCards(events))
+                  else
+                    SliverToBoxAdapter(
+                      child: Card(
+                        child: Padding(
+                          padding: EdgeInsets.all(tight ? 8 : 12),
+                          child: _historyToolbar(wide),
+                        ),
+                      ),
+                    ),
+                  if (mobile &&
+                      !showStats &&
+                      events.isNotEmpty &&
+                      !historyLoading &&
+                      historyError == null)
+                    _mobileHistory(events, recordsByUuid)
+                  else
+                    SliverLayoutBuilder(
+                      builder: (context, constraints) {
+                        final remaining =
+                            constraints.viewportMainAxisExtent -
+                            constraints.precedingScrollExtent -
+                            padding.bottom;
+                        return SliverToBoxAdapter(
+                          child: showStats
+                              ? _statistics(
+                                  events,
+                                  remaining,
+                                  constraints.crossAxisExtent,
+                                )
+                              : _historySection(
+                                  events,
+                                  recordsByUuid,
+                                  sideWidth: wide ? sideWidth : null,
+                                  width: width,
+                                  worksOnly: worksOnly,
+                                  remaining: remaining,
+                                ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
           ],
         );
         return ScrollConfiguration(
           behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: content,
+          child: ScrollToTop(
+            key: ValueKey((showStats, viewMode)),
+            child: content,
+          ),
         );
       },
     );
@@ -214,94 +299,85 @@ class _TimelinePageState extends State<TimelinePage> {
         Icons.schedule_outlined,
       ),
     ];
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: LayoutBuilder(
-        builder: (context, size) {
-          final scale = MediaQuery.textScalerOf(context).scale(1);
-          final minWidth = scale > 1.3 ? 190.0 * scale : 156.0;
-          final columns = math.max(
-            1,
-            math.min(5, ((size.maxWidth + 12) / (minWidth + 12)).floor()),
-          );
-          final width = (size.maxWidth - (columns - 1) * 12) / columns;
-          return Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              for (final value in values)
-                SizedBox(
-                  width: width,
-                  child: Card(
-                    margin: EdgeInsets.zero,
-                    child: Padding(
-                      padding: const EdgeInsets.all(18),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  value.$1,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelMedium,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  value.$2,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineSmall
-                                      ?.copyWith(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .primary,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (value.$3.isNotEmpty)
-                            Text(
-                              value.$3,
-                              style: Theme.of(context).textTheme.labelMedium,
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+    return MetricStrip([
+      for (final item in values)
+        (item.$1, '${item.$2} ${item.$3}'.trim(), '', item.$4),
+    ]);
+  }
+
+  Widget _statistics(
+    List<WatchHistoryRecord> events,
+    double remaining,
+    double width,
+  ) {
+    final scale = math.max(
+      1.0,
+      MediaQuery.textScalerOf(context).scale(14) / 14,
+    );
+    // Budget for headings, highlights, legend and gutters before sharing
+    // the rest between the plot and the seven heatmap rows.
+    final available = remaining - 280 * scale;
+    final rowHeight = math.min(
+      math.max(12.0, (width - 224) / 53),
+      (available / 16).clamp(12.0, 32.0),
+    );
+    final plotHeight = (available - 7 * rowHeight).clamp(112.0, 340.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _trend(
+          ActivityStatistics.fromHistory(events, range, DateTime.now()),
+          events,
+          plotHeight,
+        ),
+        _heatmap(events, rowHeight),
+      ],
     );
   }
+
+  Widget _chartCard({
+    required String title,
+    Widget? action,
+    required List<Widget> children,
+  }) => Card(
+    margin: EdgeInsets.only(bottom: action == null ? 0 : 16),
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              ?action,
+            ],
+          ),
+          const SizedBox(height: 8),
+          ...children,
+        ],
+      ),
+    ),
+  );
 
   Widget _trend(
     ActivityStatistics activity,
     List<WatchHistoryRecord> events,
-  ) => SectionCard(
+    double plotHeight,
+  ) => _chartCard(
     title: '观看趋势',
-    subtitle: '按观看日期统计已保存的单集记录。',
-    action: SegmentedButton<ActivityRange>(
-      showSelectedIcon: false,
-      style: SegmentedButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-      ),
+    action: AppSegments<ActivityRange>(
       segments: const [
         ButtonSegment(value: ActivityRange.week, label: Text('周')),
         ButtonSegment(value: ActivityRange.month, label: Text('月')),
         ButtonSegment(value: ActivityRange.year, label: Text('年')),
       ],
-      selected: {range},
-      onSelectionChanged: (value) => setState(() => range = value.single),
+      selected: range,
+      onChanged: (value) => setState(() => range = value),
     ),
     children: [
       if (historyLoading)
@@ -317,7 +393,7 @@ class _TimelinePageState extends State<TimelinePage> {
         )
       else ...[
         _trendHighlights(activity),
-        const SizedBox(height: 18),
+        const SizedBox(height: 8),
         if (events.isEmpty)
           const PageStatePanel(
             title: '还没有观看历史',
@@ -325,7 +401,7 @@ class _TimelinePageState extends State<TimelinePage> {
             compact: true,
           )
         else
-          _TimelineLineChart(buckets: activity.buckets),
+          _TimelineLineChart(buckets: activity.buckets, height: plotHeight),
       ],
     ],
   );
@@ -363,7 +439,7 @@ class _TimelinePageState extends State<TimelinePage> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
-                    vertical: 14,
+                    vertical: 8,
                   ),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.surfaceContainerLow,
@@ -399,159 +475,288 @@ class _TimelinePageState extends State<TimelinePage> {
     );
   }
 
-  Widget _heatmap(List<WatchHistoryRecord> events) => SectionCard(
-    title: '观看热力图',
-    subtitle: '过去 12 个月 · 悬停或点按查看日期、作品数和集数。',
-    children: [
-      if (historyLoading)
-        const PageStatePanel(title: '正在读取热力图', loading: true, compact: true)
-      else if (historyError != null)
-        PageStatePanel(
-          title: '暂时无法读取热力图',
-          error: true,
-          compact: true,
-          action: OutlinedButton(onPressed: _retry, child: const Text('重试')),
-        )
-      else
-        _WatchHeatmap(events: events),
-    ],
-  );
+  Widget _heatmap(List<WatchHistoryRecord> events, double rowHeight) =>
+      _chartCard(
+        title: '观看热力图 · 过去 12 个月',
+        children: [
+          if (historyLoading)
+            const PageStatePanel(title: '正在读取热力图', loading: true, compact: true)
+          else if (historyError != null)
+            PageStatePanel(
+              title: '暂时无法读取热力图',
+              error: true,
+              compact: true,
+              action: OutlinedButton(
+                onPressed: _retry,
+                child: const Text('重试'),
+              ),
+            )
+          else
+            _WatchHeatmap(events: events, rowHeight: rowHeight),
+        ],
+      );
+
+  Widget _mobileHistory(
+    List<WatchHistoryRecord> events,
+    Map<String, AnimeRecord> records,
+  ) {
+    final works = viewMode == _TimelineViewMode.works
+        ? _recentWorks(events, records)
+        : null;
+    final totals = <String, int>{};
+    if (viewMode == _TimelineViewMode.timeline) {
+      for (final event in events) {
+        final key = _groupKey(_calendarDate(event.watchedOn), event.watchedOn);
+        totals.update(key, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    return MobilePageSliver(
+      total: works?.length ?? events.length,
+      offset: works == null ? historyOffset : recentOffset,
+      onOffsetChanged: (offset) {
+        setState(() {
+          if (works == null) {
+            historyOffset = offset;
+          } else {
+            recentOffset = offset;
+          }
+        });
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+      },
+      buildSliver: (start, count) {
+        if (works != null) {
+          return SliverList.separated(
+            itemCount: count,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, index) =>
+                _workRow(works[start + index], true),
+          );
+        }
+        if (viewMode == _TimelineViewMode.list) {
+          return SliverList.separated(
+            itemCount: count,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final event = events[start + index];
+              final record = records[event.animeUuid]!;
+              return ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                title: Text(
+                  record.metadata.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text('${event.watchedOn}  ${_timeLabel(event)}'),
+                trailing: RecordBadge(
+                  label:
+                      '${event.episode} / ${record.metadata.totalEpisodes ?? '?'} 集',
+                ),
+                onTap: () => widget.onOpen(record),
+              );
+            },
+          );
+        }
+        final rows = [
+          for (final group in _groups(events.sublist(start, start + count)))
+            for (int index = 0; index < group.events.length; index++)
+              (group, index),
+        ];
+        return SliverList.builder(
+          itemCount: rows.length,
+          itemBuilder: (context, index) {
+            final (group, position) = rows[index];
+            return _TimelineGroupView(
+              group: group,
+              eventIndex: position,
+              compact: true,
+              inlineTime: false,
+              totalCount: totals[group.key]!,
+              recordsByUuid: records,
+              covers: widget.covers,
+              onOpen: widget.onOpen,
+            );
+          },
+        );
+      },
+    );
+  }
 
   Widget _historySection(
     List<WatchHistoryRecord> events,
     Map<String, AnimeRecord> recordsByUuid, {
-    required bool wide,
+    required double? sideWidth,
+    required double width,
+    required bool worksOnly,
+    required double remaining,
   }) {
-    final pageEvents = events
-        .skip(historyPage * _historyPageSize)
-        .take(_historyPageSize)
-        .toList();
-    final groups = _groups(pageEvents);
-    final groupCounts = {
-      for (final group in _groups(events)) group.key: group.events.length,
-    };
-    final recent = _recentWorks(events, recordsByUuid);
-    recentPage = boundedPage(recentPage, recent.length, _recentPageSize);
-    final main = Column(
-      key: historyAnchor,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Card(
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('观看记录', style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 6),
-                Text(
-                  '${events.length} 条记录 · ${viewMode == _TimelineViewMode.timeline ? '按${_groupingLabel(grouping)}查看' : '列表查看'} · 每页 $_historyPageSize 条',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 16),
-                _historyToolbar(),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        Card(
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: EdgeInsets.all(
-              viewMode == _TimelineViewMode.timeline ? 18 : 0,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (historyLoading)
-                  const PageStatePanel(
-                    title: '正在读取观看记录',
-                    loading: true,
-                    compact: true,
-                  )
-                else if (historyError != null)
-                  PageStatePanel(
-                    title: '暂时无法读取观看记录',
-                    message: '重试后会重新读取本机观看历史。',
-                    error: true,
-                    compact: true,
-                    action: OutlinedButton(
-                      onPressed: _retry,
-                      child: const Text('重试'),
-                    ),
-                  )
-                else if (events.isEmpty)
-                  PageStatePanel(
-                    title: search.text.trim().isEmpty && selectedDate == null
-                        ? '还没有观看记录'
-                        : '没有符合条件的记录',
-                    message: search.text.trim().isEmpty && selectedDate == null
-                        ? '从动漫库的进度 +1 开始，时间轴会记录每一次观看。'
-                        : '调整日期或搜索条件试试。',
-                    compact: true,
-                  )
-                else if (viewMode == _TimelineViewMode.timeline)
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final group in groups)
-                        _TimelineGroupView(
-                          group: group,
-                          totalCount: groupCounts[group.key]!,
-                          recordsByUuid: recordsByUuid,
-                          covers: widget.covers,
-                          onOpen: widget.onOpen,
-                        ),
-                    ],
-                  )
-                else
-                  _HistoryTable(
-                    events: pageEvents,
-                    recordsByUuid: recordsByUuid,
-                    onOpen: widget.onOpen,
-                    sort: sort,
-                    onSort: () => setState(() {
-                      sort = sort == _TimelineSort.newest
-                          ? _TimelineSort.oldest
-                          : _TimelineSort.newest;
-                      historyPage = 0;
-                    }),
-                  ),
-                if (!historyLoading &&
-                    historyError == null &&
-                    events.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: PaginationControls(
-                      total: events.length,
-                      page: historyPage,
-                      pageSize: _historyPageSize,
-                      alignEnd: true,
-                      onChanged: _changeHistoryPage,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ],
+    final scale = math.max(
+      1.0,
+      MediaQuery.textScalerOf(context).scale(14) / 14,
     );
-    final side = _recentWorksView(recent);
-    if (!wide) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [main, const SizedBox(height: 20), side],
-      );
+    final table = viewMode == _TimelineViewMode.list;
+    final compact = remaining < 680 * scale || width < 1100 * scale;
+    final pager = PaginationControls.compactExtent * scale;
+    final recentWidth = sideWidth ?? width;
+    final shortHeader = compact || recentWidth < 395 * scale;
+    final recentBudget =
+        remaining -
+        pager -
+        (shortHeader ? 48 : 76) * scale -
+        (recentWidth < 320 * scale ? 32 * scale : 0);
+    final recentSize = math.max(
+      1,
+      (recentBudget / ((compact ? 86 : 94) * scale)).floor(),
+    );
+    final recent = _recentWorks(events, recordsByUuid);
+    final recentPage = boundedPage(
+      recentOffset ~/ recentSize,
+      recent.length,
+      recentSize,
+    );
+    final side = _recentWorksView(
+      recent,
+      recentPage,
+      recentSize,
+      compact: compact,
+      shortHeader: shortHeader,
+    );
+    if (worksOnly) return side;
+
+    final inset = table
+        ? 0.0
+        : compact
+        ? 8.0
+        : 12.0;
+    final mainWidth = width - (sideWidth == null ? 0 : sideWidth + 16);
+    final inlineTime = compact && mainWidth >= 460 * scale;
+    final budget = (remaining - pager - inset * 2) / scale;
+    final starts = <int>[0];
+    final groupCounts = <String, int>{};
+    if (table) {
+      final rows = math.max(1, ((budget - 60) / 92).floor());
+      for (int i = rows; i < events.length; i += rows) {
+        starts.add(i);
+      }
+    } else {
+      // Each page repeats its first group heading, even if the previous
+      // page ended in the same group. Other headings only cost space once.
+      final rowHeight = inlineTime
+          ? 96.0
+          : compact
+          ? 120.0
+          : 134.0;
+      final heading = compact ? 38.0 : 42.0;
+      double used = 0;
+      String? previous;
+      for (final (index, event) in events.indexed) {
+        final key = _groupKey(_calendarDate(event.watchedOn), event.watchedOn);
+        groupCounts.update(key, (count) => count + 1, ifAbsent: () => 1);
+        final extent = rowHeight + (previous == key ? 0 : heading);
+        if (index > 0 && used + extent > budget) {
+          starts.add(index);
+          used = heading + rowHeight;
+        } else {
+          used += extent;
+        }
+        previous = key;
+      }
     }
+    final historyPage = starts.lastIndexWhere(
+      (start) => start <= historyOffset,
+    );
+    final pageEvents = events.sublist(
+      starts[historyPage],
+      historyPage + 1 < starts.length ? starts[historyPage + 1] : events.length,
+    );
+    final groups = table ? const <_TimelineGroup>[] : _groups(pageEvents);
+    final main = Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: EdgeInsets.all(inset),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (historyLoading)
+              const PageStatePanel(
+                title: '正在读取观看记录',
+                loading: true,
+                compact: true,
+              )
+            else if (historyError != null)
+              PageStatePanel(
+                title: '暂时无法读取观看记录',
+                message: '重试后会重新读取本机观看历史。',
+                error: true,
+                compact: true,
+                action: OutlinedButton(
+                  onPressed: _retry,
+                  child: const Text('重试'),
+                ),
+              )
+            else if (events.isEmpty)
+              PageStatePanel(
+                title: search.text.trim().isEmpty && selectedDate == null
+                    ? '还没有观看记录'
+                    : '没有符合条件的记录',
+                message: search.text.trim().isEmpty && selectedDate == null
+                    ? '从动漫库的进度 +1 开始，时间轴会记录每一次观看。'
+                    : '调整日期或搜索条件试试。',
+                compact: true,
+              )
+            else if (!table)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final group in groups)
+                    _TimelineGroupView(
+                      group: group,
+                      compact: compact,
+                      inlineTime: inlineTime,
+                      totalCount: groupCounts[group.key]!,
+                      recordsByUuid: recordsByUuid,
+                      covers: widget.covers,
+                      onOpen: widget.onOpen,
+                    ),
+                ],
+              )
+            else
+              _HistoryTable(
+                events: pageEvents,
+                recordsByUuid: recordsByUuid,
+                onOpen: widget.onOpen,
+                sort: sort,
+                onSort: () => setState(() {
+                  sort = sort == _TimelineSort.newest
+                      ? _TimelineSort.oldest
+                      : _TimelineSort.newest;
+                  historyOffset = 0;
+                }),
+              ),
+            if (!historyLoading && historyError == null && events.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: PaginationControls(
+                  total: events.length,
+                  page: historyPage,
+                  pageStarts: starts,
+                  alignEnd: true,
+                  compact: true,
+                  onChanged: (value) =>
+                      setState(() => historyOffset = starts[value]),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (sideWidth == null) return main;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Expanded(flex: 2, child: main),
-        const SizedBox(width: 20),
-        Expanded(child: side),
+        Expanded(child: main),
+        const SizedBox(width: 16),
+        SizedBox(width: sideWidth, child: side),
       ],
     );
   }
@@ -573,7 +778,7 @@ class _TimelinePageState extends State<TimelinePage> {
     });
   }
 
-  Widget _historyToolbar() => LayoutBuilder(
+  Widget _historyToolbar(bool wide) => LayoutBuilder(
     builder: (context, constraints) {
       final searchField = TextField(
         controller: search,
@@ -595,40 +800,47 @@ class _TimelinePageState extends State<TimelinePage> {
         onChanged: (_) => setState(_resetPages),
         textInputAction: TextInputAction.search,
       );
+      final inlineSearch = wide && constraints.maxWidth >= 810;
+      final searchWidth =
+          (constraints.maxWidth - (selectedDate == null ? 660 : 740)).clamp(
+            166.0,
+            260.0,
+          );
+      final mobile = usesMobileLayout(context);
       final controls = Wrap(
-        spacing: 10,
-        runSpacing: 10,
+        spacing: mobile ? 4 : 10,
+        runSpacing: mobile ? 4 : 10,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          SegmentedButton<_TimelineViewMode>(
-            showSelectedIcon: false,
-            style: SegmentedButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-            ),
-            segments: const [
-              ButtonSegment(
+          AppSegments<_TimelineViewMode>(
+            segments: [
+              const ButtonSegment(
                 value: _TimelineViewMode.timeline,
                 icon: Icon(Icons.timeline_rounded, size: 16),
                 label: Text('时间线'),
               ),
-              ButtonSegment(
+              const ButtonSegment(
                 value: _TimelineViewMode.list,
                 icon: Icon(Icons.view_list_rounded, size: 16),
                 label: Text('列表'),
               ),
+              if (!wide)
+                const ButtonSegment(
+                  value: _TimelineViewMode.works,
+                  label: Text('作品'),
+                ),
             ],
-            selected: {viewMode},
-            onSelectionChanged: (value) => setState(() {
-              viewMode = value.single;
-              historyPage = 0;
+            selected: wide && viewMode == _TimelineViewMode.works
+                ? _TimelineViewMode.timeline
+                : viewMode,
+            onChanged: (value) => setState(() {
+              viewMode = value;
+              historyOffset = 0;
             }),
           ),
-          if (viewMode == _TimelineViewMode.timeline)
-            SegmentedButton<_TimelineGrouping>(
-              showSelectedIcon: false,
-              style: SegmentedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-              ),
+          if (viewMode == _TimelineViewMode.timeline ||
+              wide && viewMode == _TimelineViewMode.works)
+            AppSegments<_TimelineGrouping>(
               segments: const [
                 ButtonSegment(value: _TimelineGrouping.day, label: Text('按天')),
                 ButtonSegment(value: _TimelineGrouping.week, label: Text('按周')),
@@ -637,17 +849,24 @@ class _TimelinePageState extends State<TimelinePage> {
                   label: Text('按月'),
                 ),
               ],
-              selected: {grouping},
-              onSelectionChanged: (value) => setState(() {
-                grouping = value.single;
-                historyPage = 0;
+              selected: grouping,
+              onChanged: (value) => setState(() {
+                grouping = value;
+                historyOffset = 0;
               }),
             ),
-          OutlinedButton.icon(
-            onPressed: _pickHistoryDate,
-            icon: const Icon(Icons.calendar_month_outlined, size: 18),
-            label: Text(selectedDate ?? '全部日期'),
-          ),
+          if (mobile && selectedDate == null)
+            IconButton(
+              tooltip: '筛选日期',
+              onPressed: _pickHistoryDate,
+              icon: const Icon(Icons.calendar_month_outlined),
+            )
+          else
+            OutlinedButton.icon(
+              onPressed: _pickHistoryDate,
+              icon: const Icon(Icons.calendar_month_outlined, size: 18),
+              label: Text(selectedDate ?? '全部日期'),
+            ),
           if (selectedDate != null)
             IconButton(
               tooltip: '清空日期筛选',
@@ -657,38 +876,42 @@ class _TimelinePageState extends State<TimelinePage> {
               }),
               icon: const Icon(Icons.close, size: 18),
             ),
-          PopupMenuButton<_TimelineSort>(
-            initialValue: sort,
-            tooltip: '排序',
-            onSelected: (value) => setState(() {
-              sort = value;
-              historyPage = 0;
-            }),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: _TimelineSort.newest, child: Text('最新优先')),
-              PopupMenuItem(value: _TimelineSort.oldest, child: Text('最早优先')),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(sort == _TimelineSort.newest ? '最新优先' : '最早优先'),
-                  const Icon(Icons.arrow_drop_down),
-                ],
+          if (mobile)
+            IconButton(
+              tooltip: sort == _TimelineSort.newest
+                  ? '最新优先，切换为最早优先'
+                  : '最早优先，切换为最新优先',
+              icon: Icon(
+                sort == _TimelineSort.newest
+                    ? Icons.arrow_downward_rounded
+                    : Icons.arrow_upward_rounded,
               ),
+              onPressed: () => setState(() {
+                sort = sort == _TimelineSort.newest
+                    ? _TimelineSort.oldest
+                    : _TimelineSort.newest;
+                _resetPages();
+              }),
+            )
+          else
+            SortButton<_TimelineSort>(
+              selected: sort,
+              values: _TimelineSort.values,
+              label: (value) => value == _TimelineSort.newest ? '最新优先' : '最早优先',
+              onChanged: (value) => setState(() {
+                sort = value;
+                historyOffset = 0;
+              }),
             ),
-          ),
-          if (constraints.maxWidth >= 1050)
-            SizedBox(width: 260, child: searchField),
+          if (inlineSearch) SizedBox(width: searchWidth, child: searchField),
         ],
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           controls,
-          if (constraints.maxWidth < 1050) ...[
-            const SizedBox(height: 12),
+          if (!inlineSearch) ...[
+            SizedBox(height: mobile ? 4 : 12),
             searchField,
           ],
         ],
@@ -696,14 +919,90 @@ class _TimelinePageState extends State<TimelinePage> {
     },
   );
 
-  Widget _recentWorksView(List<_RecentWork> recent) => Card(
+  Widget _workRow(_RecentWork item, bool compact) => InkWell(
+    mouseCursor: WidgetStateMouseCursor.clickable,
+    onTap: () => widget.onOpen(item.record),
+    child: Padding(
+      padding: EdgeInsets.symmetric(horizontal: 12, vertical: compact ? 5 : 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AnimeCover(
+            title: item.record.metadata.title,
+            url: item.record.metadata.coverUrl,
+            store: widget.covers,
+            width: 42,
+            height: 60,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '#${item.rank}  ',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                      TextSpan(text: item.record.metadata.title),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                if (item.record.metadata.originalTitle?.isNotEmpty ??
+                    false) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    item.record.metadata.originalTitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Row(
+                  spacing: 6,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '${item.latest.watchedOn} · ${item.count} 条 · EP ${item.latest.episode}',
+                        style: Theme.of(context).textTheme.labelSmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    RecordBadge(label: statusLabel(item.record.status)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _recentWorksView(
+    List<_RecentWork> recent,
+    int recentPage,
+    int recentSize, {
+    required bool compact,
+    required bool shortHeader,
+  }) => Card(
     margin: EdgeInsets.zero,
     clipBehavior: Clip.antiAlias,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -711,102 +1010,34 @@ class _TimelinePageState extends State<TimelinePage> {
                 selectedDate == null ? '最近观看作品' : '当日观看作品',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
-              const SizedBox(height: 8),
-              Text(
-                '${recent.length} 部作品 · 按最近观看时间排序 · 第 ${recentPage + 1}/${pageCount(recent.length, _recentPageSize)} 页',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              if (!shortHeader) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '${recent.length} 部作品 · 按最近观看时间排序 · 第 ${recentPage + 1}/${pageCount(recent.length, recentSize)} 页',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ],
           ),
         ),
         if (recent.isEmpty)
           const PageStatePanel(title: '暂无符合条件的观看作品', compact: true),
         for (final item
-            in recent
-                .skip(recentPage * _recentPageSize)
-                .take(_recentPageSize)) ...[
+            in recent.skip(recentPage * recentSize).take(recentSize)) ...[
           const Divider(height: 1),
-          InkWell(
-            mouseCursor: WidgetStateMouseCursor.clickable,
-            onTap: () => widget.onOpen(item.record),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AnimeCover(
-                    title: item.record.metadata.title,
-                    url: item.record.metadata.coverUrl,
-                    store: widget.covers,
-                    width: 42,
-                    height: 60,
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text: '#${item.rank}  ',
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                              ),
-                              TextSpan(text: item.record.metadata.title),
-                            ],
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        if (item.record.metadata.originalTitle?.isNotEmpty ??
-                            false) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            item.record.metadata.originalTitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
-                        const SizedBox(height: 7),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 5,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              '${item.latest.watchedOn} · ${item.count} 条记录',
-                              style: Theme.of(context).textTheme.labelSmall,
-                            ),
-                            Text(
-                              '最近 EP ${item.latest.episode}',
-                              style: Theme.of(context).textTheme.labelSmall,
-                            ),
-                            RecordBadge(label: statusLabel(item.record.status)),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          _workRow(item, compact),
         ],
         if (recent.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: shortHeader ? 6 : 16),
             child: PaginationControls(
               total: recent.length,
               page: recentPage,
-              pageSize: _recentPageSize,
+              pageSize: recentSize,
               alignEnd: true,
-              onChanged: (value) => setState(() => recentPage = value),
+              compact: true,
+              onChanged: (value) =>
+                  setState(() => recentOffset = value * recentSize),
             ),
           ),
       ],
@@ -877,12 +1108,6 @@ class _TimelinePageState extends State<TimelinePage> {
     };
   }
 
-  String _groupingLabel(_TimelineGrouping value) => switch (value) {
-    _TimelineGrouping.day => '天',
-    _TimelineGrouping.week => '周',
-    _TimelineGrouping.month => '月',
-  };
-
   String _rangeLabel(int days) => switch (days) {
     7 => '周',
     30 => '月',
@@ -908,14 +1133,20 @@ class _RecentWork {
 }
 
 class _TimelineGroupView extends StatelessWidget {
+  final bool compact;
+  final bool inlineTime;
   final _TimelineGroup group;
+  final int? eventIndex;
   final int totalCount;
   final Map<String, AnimeRecord> recordsByUuid;
   final CoverStore? covers;
   final void Function(AnimeRecord) onOpen;
 
   const _TimelineGroupView({
+    required this.compact,
+    required this.inlineTime,
     required this.group,
+    this.eventIndex,
     required this.totalCount,
     required this.recordsByUuid,
     required this.covers,
@@ -926,39 +1157,45 @@ class _TimelineGroupView extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _TimelineNode(
-        header: true,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 20),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              RecordBadge(label: group.label),
-              Text(
-                totalCount == group.events.length
-                    ? '$totalCount 集'
-                    : '本页 ${group.events.length} / 共 $totalCount 集',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+      if (eventIndex == null || eventIndex == 0)
+        _TimelineNode(
+          header: true,
+          child: Padding(
+            padding: EdgeInsets.only(top: 5, bottom: compact ? 4 : 8),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                RecordBadge(label: group.label),
+                Text(
+                  totalCount == group.events.length
+                      ? '$totalCount 集'
+                      : '本页 ${group.events.length} / 共 $totalCount 集',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-      for (final event in group.events)
+      for (final event
+          in eventIndex == null ? group.events : [group.events[eventIndex!]])
         _TimelineNode(
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 16),
+            padding: EdgeInsets.only(bottom: compact ? 5 : 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '${event.watchedOn.replaceAll('-', '/')}  ${_timeLabel(event)}',
-                  style: Theme.of(context).textTheme.labelSmall,
-                ),
-                const SizedBox(height: 8),
+                if (!inlineTime) ...[
+                  Text(
+                    '${event.watchedOn.replaceAll('-', '/')}  ${_timeLabel(event)}',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  SizedBox(height: compact ? 5 : 8),
+                ],
                 _TimelineEventView(
+                  compact: compact,
+                  inlineTime: inlineTime,
                   event: event,
                   record: recordsByUuid[event.animeUuid]!,
                   covers: covers,
@@ -1021,12 +1258,16 @@ class _TimelineNode extends StatelessWidget {
 }
 
 class _TimelineEventView extends StatelessWidget {
+  final bool compact;
+  final bool inlineTime;
   final WatchHistoryRecord event;
   final AnimeRecord record;
   final CoverStore? covers;
   final void Function(AnimeRecord) onOpen;
 
   const _TimelineEventView({
+    required this.compact,
+    required this.inlineTime,
     required this.event,
     required this.record,
     required this.covers,
@@ -1042,7 +1283,7 @@ class _TimelineEventView extends StatelessWidget {
       mouseCursor: WidgetStateMouseCursor.clickable,
       onTap: () => onOpen(record),
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: EdgeInsets.all(compact ? 5 : 9),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1064,7 +1305,7 @@ class _TimelineEventView extends StatelessWidget {
                       Expanded(
                         child: Text(
                           record.metadata.title,
-                          maxLines: 2,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
@@ -1073,24 +1314,39 @@ class _TimelineEventView extends StatelessWidget {
                       RecordBadge(label: 'EP ${event.episode}'),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  _HistoryProgress(
-                    episode: event.episode,
-                    total: record.metadata.totalEpisodes,
+                  SizedBox(height: compact ? 3 : 5),
+                  Row(
+                    children: [
+                      if (inlineTime) ...[
+                        Text(
+                          "${event.watchedOn.replaceAll('-', '/')}  ${_timeLabel(event)}",
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                        const SizedBox(width: 12),
+                      ],
+                      Expanded(
+                        child: _HistoryProgress(
+                          episode: event.episode,
+                          total: record.metadata.totalEpisodes,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 9),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 5,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  SizedBox(height: compact ? 3 : 5),
+                  Row(
                     children: [
                       RecordBadge(label: statusLabel(record.status)),
                       if (record.metadata.originalTitle?.isNotEmpty ?? false)
-                        Text(
-                          record.metadata.originalTitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Text(
+                              record.metadata.originalTitle!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
                         ),
                     ],
                   ),
@@ -1303,7 +1559,8 @@ class _HistoryTable extends StatelessWidget {
 
 class _TimelineLineChart extends StatefulWidget {
   final List<StatisticBucket> buckets;
-  const _TimelineLineChart({required this.buckets});
+  final double height;
+  const _TimelineLineChart({required this.buckets, required this.height});
 
   @override
   State<_TimelineLineChart> createState() => _TimelineLineChartState();
@@ -1341,7 +1598,7 @@ class _TimelineLineChartState extends State<_TimelineLineChart> {
         child: Semantics(
           label: '观看趋势折线图，共 ${widget.buckets.length} 个时间点；移动鼠标或点按查看日期与数量',
           child: SizedBox(
-            height: 220,
+            height: widget.height,
             width: double.infinity,
             child: CustomPaint(
               painter: _TimelineLinePainter(
@@ -1538,7 +1795,8 @@ class _TimelineLinePainter extends CustomPainter {
 class _WatchHeatmap extends StatelessWidget {
   final List<WatchHistoryRecord> events;
 
-  const _WatchHeatmap({required this.events});
+  final double rowHeight;
+  const _WatchHeatmap({required this.events, required this.rowHeight});
 
   @override
   Widget build(BuildContext context) {
@@ -1612,7 +1870,7 @@ class _WatchHeatmap extends StatelessWidget {
                               bottom: item.$1 == 6 ? 0 : gap,
                             ),
                             child: SizedBox(
-                              height: cellSize,
+                              height: rowHeight,
                               child: Align(
                                 alignment: Alignment.centerLeft,
                                 child: Text(
@@ -1637,24 +1895,31 @@ class _WatchHeatmap extends StatelessWidget {
                               padding: EdgeInsets.only(
                                 bottom: day == 6 ? 0 : gap,
                               ),
-                              child: _HeatmapCell(
-                                date: first.add(Duration(days: week * 7 + day)),
-                                start: yearAgo,
-                                end: end,
-                                size: cellSize,
-                                count:
-                                    counts[_dateKey(
-                                      first.add(Duration(days: week * 7 + day)),
-                                    )],
-                                peak: peak,
-                                works:
-                                    works[_dateKey(
-                                          first.add(
-                                            Duration(days: week * 7 + day),
-                                          ),
-                                        )]
-                                        ?.length ??
-                                    0,
+                              child: SizedBox(
+                                height: rowHeight,
+                                child: _HeatmapCell(
+                                  date: first.add(
+                                    Duration(days: week * 7 + day),
+                                  ),
+                                  start: yearAgo,
+                                  end: end,
+                                  size: cellSize,
+                                  count:
+                                      counts[_dateKey(
+                                        first.add(
+                                          Duration(days: week * 7 + day),
+                                        ),
+                                      )],
+                                  peak: peak,
+                                  works:
+                                      works[_dateKey(
+                                            first.add(
+                                              Duration(days: week * 7 + day),
+                                            ),
+                                          )]
+                                          ?.length ??
+                                      0,
+                                ),
                               ),
                             ),
                         ],
@@ -1674,25 +1939,25 @@ class _WatchHeatmap extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '$activeDays / 365 天有记录 · 单日最多 ${counts.values.fold<int>(0, math.max)} 集',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 12),
-        ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: grid,
-        ),
-        const SizedBox(height: 12),
         Wrap(
           spacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            Text(
+              '$activeDays / 365 天有记录 · 单日最多 ${counts.values.fold<int>(0, math.max)} 集',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(width: 6),
             Text('少', style: Theme.of(context).textTheme.labelSmall),
             for (var level = 0; level <= 4; level++)
               _HeatmapLegendCell(level: level),
             Text('多', style: Theme.of(context).textTheme.labelSmall),
           ],
+        ),
+        const SizedBox(height: 8),
+        ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+          child: grid,
         ),
       ],
     );

@@ -166,7 +166,7 @@ class CollectionSidebar extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            labelStyle: Theme.of(context).textTheme.bodySmall,
+            labelStyle: const TextStyle(fontSize: 12),
             label: Text('${value.label} ${value.count}'),
             selected: selected == value.label,
             showCheckmark: false,

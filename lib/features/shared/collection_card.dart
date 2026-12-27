@@ -1,45 +1,226 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show SliverConstraints;
 
 import '../../core/api/ai_intake.dart';
 import 'anime_cover.dart';
+import 'app_appearance.dart';
+import 'app_segments.dart';
+import 'app_theme.dart';
+import 'pagination.dart';
 
-const collectionCardSpacing = 16.0;
+EdgeInsets collectionInsets(BoxConstraints size) =>
+    size.maxHeight < 820 || size.maxWidth < 1000
+    ? const EdgeInsets.fromLTRB(16, 12, 16, 12)
+    : pageInsets(size.maxWidth);
 
-/// Poster columns retain readable widths when system text is enlarged.
-int collectionColumns(BuildContext context, double width) {
-  final scale = MediaQuery.textScalerOf(context).scale(1);
-  final minimum = MediaQuery.sizeOf(context).width < 600
-      ? 280.0 * scale
-      : scale > 1.3
-      ? 250.0 * scale
-      : 164.0 * scale;
-  return math.max(
-    1,
-    math.min(
-      5,
-      ((width + collectionCardSpacing) / (minimum + collectionCardSpacing))
-          .floor(),
-    ),
+/// Measure after the heading and filters, including any lines they wrapped onto.
+/// Offsets refer to items, so changing the grid keeps the anchor on screen.
+class CollectionPageSliver extends StatelessWidget {
+  final CollectionView view;
+  final int total;
+  final int offset;
+  final ValueChanged<int> onOffsetChanged;
+  final IndexedWidgetBuilder itemBuilder;
+
+  const CollectionPageSliver({
+    super.key,
+    required this.view,
+    required this.total,
+    required this.offset,
+    required this.onOffsetChanged,
+    required this.itemBuilder,
+  });
+
+  @override
+  Widget build(BuildContext context) => SliverLayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.crossAxisExtent;
+      final scale = math.max(
+        1.0,
+        MediaQuery.textScalerOf(context).scale(14) / 14,
+      );
+      final remaining =
+          constraints.viewportMainAxisExtent -
+          constraints.precedingScrollExtent;
+      final available =
+          remaining - PaginationControls.reservedHeight(width, scale);
+      final posters = view == CollectionView.posters;
+      final size = posters
+          ? AppearanceScope.maybeOf(context)?.coverSize ??
+                LibraryCoverSize.large
+          : LibraryCoverSize.large;
+      final narrow = width < 600;
+      final gap = width < 600 ? 10.0 : 16.0;
+      final rowGap = posters ? 12.0 : 6.0;
+      final minHeight = posters
+          ? (width < 600 ? 232.0 : 222.0) * scale
+          : CollectionListCard.rowHeight(width, scale);
+      final fittingRows = math.max(
+        1,
+        ((available + rowGap) / (minHeight + rowGap)).floor(),
+      );
+      // Keep two compact rows available on shorter windows. Require room
+      // for the preferred artwork size before adding more rows.
+      final preferredHeight = switch (size) {
+        LibraryCoverSize.small => 222.0,
+        LibraryCoverSize.medium => narrow ? 232.0 : 300.0,
+        LibraryCoverSize.large => narrow ? 232.0 : 330.0,
+        LibraryCoverSize.extraLarge => 400.0,
+      };
+      final rows = posters && fittingRows > 2
+          ? math.max(
+              2,
+              ((available + rowGap) / (preferredHeight * scale + rowGap))
+                  .floor(),
+            )
+          : fittingRows;
+      final height = math.max(minHeight, (available + rowGap) / rows - rowGap);
+      // Width controls columns independently, so a taller window never
+      // drops a column just because more height became available.
+      final minWidth = (width < 600 ? 142 : 156) * scale;
+      final targetWidth =
+          switch (size) {
+            LibraryCoverSize.small => narrow ? 142.0 : 176.0,
+            LibraryCoverSize.medium => narrow ? 148.0 : 190.0,
+            LibraryCoverSize.large => narrow ? 152.0 : 176.0,
+            LibraryCoverSize.extraLarge => narrow ? 220.0 : 280.0,
+          } *
+          scale;
+      final fittingColumns = posters
+          ? math.max(
+              1,
+              math.min(
+                ((width + gap) / (minWidth + gap)).floor(),
+                ((width + gap) / (targetWidth + gap)).round(),
+              ),
+            )
+          : 1;
+      // Preserve the original five-column layout at the default size.
+      final (baseColumns, extraWidth) = switch (size) {
+        LibraryCoverSize.small => (0, 0.0),
+        LibraryCoverSize.medium => (5, 216.0),
+        LibraryCoverSize.large => (5, 246.0),
+        LibraryCoverSize.extraLarge => (4, 300.0),
+      };
+      final columns = !narrow && baseColumns > 0 && fittingColumns > baseColumns
+          ? math.max(
+              baseColumns,
+              ((width + gap) / (extraWidth * scale + gap)).floor(),
+            )
+          : fittingColumns;
+      final tileWidth = (width - (columns - 1) * gap) / columns;
+      if (usesMobileLayout(context)) {
+        return MobilePageSliver(
+          total: total,
+          offset: offset,
+          pageSize: 24,
+          onOffsetChanged: onOffsetChanged,
+          buildSliver: (start, count) {
+            if (!posters) {
+              return SliverList.separated(
+                itemCount: count,
+                itemBuilder: (context, index) =>
+                    itemBuilder(context, start + index),
+                separatorBuilder: (_, _) => SizedBox(height: rowGap),
+              );
+            }
+            // Natural row heights let long progress labels and large type wrap.
+            return SliverList.builder(
+              itemCount: (count + columns - 1) ~/ columns,
+              itemBuilder: (context, row) => Padding(
+                padding: EdgeInsets.only(bottom: rowGap),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: gap,
+                  children: [
+                    for (int col = 0; col < columns; col++)
+                      Expanded(
+                        child: row * columns + col < count
+                            ? itemBuilder(context, start + row * columns + col)
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      }
+      final pageSize = rows * columns;
+      final page = boundedPage(offset ~/ pageSize, total, pageSize);
+      final start = page * pageSize;
+      final count = math.min(pageSize, total - start);
+      final maxCoverWidth = switch (size) {
+        LibraryCoverSize.small => (narrow ? 110.0 : 144.0) * scale,
+        LibraryCoverSize.medium => (narrow ? 136.0 : 194.0) * scale,
+        _ => tileWidth,
+      };
+      final tileHeight = math.max(
+        minHeight,
+        math.min(
+          height,
+          math.min(tileWidth, maxCoverWidth) * 1.4 + 118 * scale,
+        ),
+      );
+      final captionWidth = size == LibraryCoverSize.extraLarge
+          ? tileWidth
+          : math.min(
+              tileWidth,
+              math.max(minWidth, (tileHeight - 100 * scale) * 5 / 7),
+            );
+      return SliverToBoxAdapter(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: math.max(0, remaining)),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Column(
+                children: [
+                  for (int i = 0; i < count; i += columns) ...[
+                    if (i != 0) SizedBox(height: rowGap),
+                    if (!posters)
+                      itemBuilder(context, start + i)
+                    else
+                      Row(
+                        children: [
+                          for (int j = 0; j < columns; j++) ...[
+                            if (j > 0) SizedBox(width: gap),
+                            Expanded(
+                              child: i + j >= count
+                                  ? const SizedBox.shrink()
+                                  : Center(
+                                      child: SizedBox(
+                                        height: tileHeight,
+                                        width: captionWidth,
+                                        child: itemBuilder(
+                                          context,
+                                          start + i + j,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ],
+                      ),
+                  ],
+                ],
+              ),
+              PaginationControls(
+                total: total,
+                page: page,
+                pageSize: pageSize,
+                compact: true,
+                alignEnd: true,
+                onChanged: (value) => onOffsetChanged(value * pageSize),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
   );
-}
-
-/// Size two desktop rows after the header, reserving room for pagination.
-double? collectionCardHeight(
-  BuildContext context,
-  SliverConstraints constraints,
-  int columns,
-) {
-  final scale = MediaQuery.textScalerOf(context).scale(1);
-  if (columns != 5 || scale > 1.3) return null;
-  final available =
-      constraints.viewportMainAxisExtent - constraints.precedingScrollExtent;
-  final height = (available - 120) / 2 - collectionCardSpacing;
-  final minimum = 224.0 * scale;
-  if (height < minimum) return null;
-  return height.clamp(minimum, 420.0 * scale);
 }
 
 class CollectionFilters extends StatelessWidget {
@@ -55,11 +236,27 @@ class CollectionFilters extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, size) {
-      if (size.maxWidth >= 900 &&
+      if (usesMobileLayout(context)) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            search,
+            const SizedBox(height: 4),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: filters,
+            ),
+          ],
+        );
+      }
+      if (size.maxWidth >= 760 &&
           MediaQuery.textScalerOf(context).scale(1) <= 1.3) {
         return Row(
           children: [
-            SizedBox(width: math.min(300, size.maxWidth * .28), child: search),
+            SizedBox(
+              width: (size.maxWidth - 575).clamp(210.0, 380.0),
+              child: search,
+            ),
             const SizedBox(width: 16),
             Expanded(child: filters),
           ],
@@ -88,28 +285,39 @@ class CollectionViewPicker extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => SegmentedButton<CollectionView>(
-    selected: {selected},
-    showSelectedIcon: false,
-    style: SegmentedButton.styleFrom(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      textStyle: Theme.of(context).textTheme.labelMedium,
-      side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-    ),
-    segments: const [
-      ButtonSegment(
-        value: CollectionView.posters,
-        label: Text('封面'),
-        tooltip: '封面卡片',
-      ),
-      ButtonSegment(
-        value: CollectionView.list,
-        label: Text('列表'),
-        tooltip: '紧凑列表',
-      ),
-    ],
-    onSelectionChanged: (value) => onChanged(value.single),
-  );
+  Widget build(BuildContext context) => usesMobileLayout(context)
+      ? IconButton(
+          tooltip: selected == CollectionView.posters ? '切换为列表' : '切换为封面',
+          icon: Icon(
+            selected == CollectionView.posters
+                ? Icons.view_list_rounded
+                : Icons.grid_view_rounded,
+          ),
+          onPressed: () => onChanged(
+            selected == CollectionView.posters
+                ? CollectionView.list
+                : CollectionView.posters,
+          ),
+        )
+      : AppSegments<CollectionView>(
+          selected: selected,
+
+          segments: const [
+            ButtonSegment(
+              value: CollectionView.posters,
+              icon: Icon(Icons.grid_view_rounded, size: 16),
+              label: Text('封面'),
+              tooltip: '封面卡片',
+            ),
+            ButtonSegment(
+              value: CollectionView.list,
+              icon: Icon(Icons.view_list_rounded, size: 18),
+              label: Text('列表'),
+              tooltip: '紧凑列表',
+            ),
+          ],
+          onChanged: onChanged,
+        );
 }
 
 class CollectionListCard extends StatelessWidget {
@@ -133,56 +341,94 @@ class CollectionListCard extends StatelessWidget {
     this.tapKey,
   });
 
+  static bool _inline(double width, double scale) => width >= 620 * scale;
+
+  static double rowHeight(double width, double scale) =>
+      (_inline(width, scale) ? 88.0 : 120.0) * scale;
+
   @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(bottom: 10),
-    child: InkWell(
-      mouseCursor: WidgetStateMouseCursor.clickable,
-      key: tapKey,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AnimeCover(
-              title: title,
-              url: coverUrl,
-              store: covers,
-              width: 54,
-              height: 76,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final scale = math.max(
+        1.0,
+        MediaQuery.textScalerOf(context).scale(14) / 14,
+      );
+      final inline = _inline(constraints.maxWidth, scale);
+      final info = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message: [title, ?subtitle].join('\n'),
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 3),
+            Text(
+              subtitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ],
+      );
+      return Card(
+        margin: EdgeInsets.zero,
+        child: InkWell(
+          mouseCursor: WidgetStateMouseCursor.clickable,
+          key: tapKey,
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: rowHeight(constraints.maxWidth, scale),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
                 children: [
-                  Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleMedium,
+                  AnimeCover(
+                    title: title,
+                    url: coverUrl,
+                    store: covers,
+                    width: 54,
+                    height: 76,
                   ),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(child: info),
+                            const SizedBox(width: 8),
+                            ...badges,
+                          ],
+                        ),
+                        if (!inline) ...[const SizedBox(height: 4), footer],
+                      ],
+                    ),
+                  ),
+                  if (inline) ...[
+                    const SizedBox(width: 20),
+                    SizedBox(
+                      width: math.min(400 * scale, constraints.maxWidth * .4),
+                      child: footer,
                     ),
                   ],
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 6, runSpacing: 6, children: badges),
-                  const SizedBox(height: 8),
-                  footer,
                 ],
               ),
             ),
-          ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -192,17 +438,14 @@ class CollectionCard extends StatefulWidget {
   final String? summary;
   final String? coverUrl;
   final CoverStore? covers;
-  final String status;
-  final String? publicationLabel;
   final VoidCallback onTap;
   final Widget progress;
   final Widget actions;
   final Key? tapKey;
-  final double? height;
+
   const CollectionCard({
     super.key,
     required this.title,
-    required this.status,
     required this.onTap,
     required this.progress,
     required this.actions,
@@ -210,245 +453,133 @@ class CollectionCard extends StatefulWidget {
     this.summary,
     this.coverUrl,
     this.covers,
-    this.publicationLabel,
     this.tapKey,
-    this.height,
   });
+
   @override
   State<CollectionCard> createState() => _CollectionCardState();
 }
 
 class _CollectionCardState extends State<CollectionCard> {
   bool hovered = false;
+
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 160);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: collectionCardSpacing),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => hovered = true),
-        onExit: (_) => setState(() => hovered = false),
-        child: AnimatedScale(
-          scale: hovered ? 1.012 : 1,
-          duration: duration,
-          child: AnimatedContainer(
-            duration: duration,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: colors.shadow.withValues(alpha: hovered ? .1 : .025),
-                  blurRadius: hovered ? 22 : 8,
-                  offset: Offset(0, hovered ? 8 : 3),
-                ),
-              ],
-            ),
-            child: Material(
-              color: hovered ? colors.surfaceContainerHigh : colors.surface,
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(
-                  color: hovered
-                      ? colors.primary.withValues(alpha: .5)
-                      : colors.outlineVariant,
-                ),
-              ),
-              child: InkWell(
-                key: widget.tapKey,
-                mouseCursor: WidgetStateMouseCursor.clickable,
-                onTap: widget.onTap,
-                hoverColor: colors.primary.withValues(alpha: .04),
-                splashColor: colors.primary.withValues(alpha: .12),
-                highlightColor: colors.primary.withValues(alpha: .06),
-                child: _posterContent(context),
-              ),
-            ),
-          ),
+    final theme = Theme.of(context);
+    final title = widget.title;
+    final original = widget.subtitle?.trim();
+    final description = widget.summary?.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final details = [
+      title,
+      if (original != null && original.isNotEmpty && original != title)
+        original,
+      if (description != null && description.isNotEmpty)
+        description.characters.take(101).length > 100
+            ? '${description.characters.take(100)}…'
+            : description,
+    ].join('\n');
+
+    final poster = AspectRatio(
+      aspectRatio: 5 / 7,
+      child: LayoutBuilder(
+        builder: (context, size) => AnimeCover(
+          title: title,
+          url: widget.coverUrl,
+          store: widget.covers,
+          backgroundColor: Colors.transparent,
+          width: size.maxWidth,
+          height: size.maxHeight,
         ),
       ),
     );
-  }
-
-  Widget _posterContent(BuildContext context) {
-    final body = _information(context);
-    if (widget.height != null) {
-      return SizedBox(
-        height: widget.height,
-        child: Column(
-          children: [
-            Expanded(child: _posterHeader(context)),
-            body,
-          ],
-        ),
-      );
-    }
     return LayoutBuilder(
-      builder: (context, size) {
-        final scale = MediaQuery.textScalerOf(context).scale(1);
-        return Column(
-          children: [
-            SizedBox(
-              height: (size.maxWidth * 1.25).clamp(180 * scale, 300 * scale),
-              child: _posterHeader(context),
-            ),
-            body,
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _information(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final summary = widget.summary?.trim().replaceAll(RegExp(r'\s+'), ' ');
-    final style = (Theme.of(context).textTheme.bodySmall ?? const TextStyle())
-        .copyWith(
-          color: colors.onSurfaceVariant,
-          fontSize: MediaQuery.sizeOf(context).width < 600 ? 12 : 11,
-          height: 1.5,
-        );
-    return Padding(
-      padding: const EdgeInsets.all(10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          widget.progress,
-          const SizedBox(height: 8),
-          SizedBox(
-            height:
-                MediaQuery.textScalerOf(context).scale(style.fontSize!) *
-                style.height! *
-                2,
-            child: Text(
-              summary == null || summary.isEmpty ? '暂无简介' : summary,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: style,
-            ),
-          ),
-          const SizedBox(height: 8),
-          widget.actions,
-        ],
-      ),
-    );
-  }
-
-  Widget _posterHeader(BuildContext context) => LayoutBuilder(
-    builder: (context, size) {
-      final scale = MediaQuery.textScalerOf(context).scale(1);
-      final subtitle = widget.subtitle?.trim();
-      final showSubtitle =
-          size.maxHeight >= 140 * scale &&
-          subtitle != null &&
-          subtitle.isNotEmpty;
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          AnimeCover(
-            title: widget.title,
-            url: widget.coverUrl,
-            store: widget.covers,
-            width: size.maxWidth,
-            height: size.maxHeight,
-            borderRadius: BorderRadius.zero,
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.black.withValues(alpha: .08),
-                  Colors.black.withValues(alpha: .04),
-                  Colors.black.withValues(alpha: .88),
-                ],
-                stops: const [0, .35, 1],
-              ),
-            ),
-          ),
-          Positioned(
-            top: 10,
-            left: 10,
-            right: 10,
-            child: Wrap(
-              spacing: 5,
-              runSpacing: 5,
-              children: [
-                _badge(context, widget.status, primary: true),
-                if (size.maxHeight >= 130 * scale &&
-                    widget.publicationLabel != null)
-                  _badge(context, widget.publicationLabel!),
-              ],
-            ),
-          ),
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 10,
+      builder: (context, constraints) {
+        final fitted = constraints.hasBoundedHeight;
+        // Free up vertical space for taller artwork on extra-wide tiles.
+        final inlineActions =
+            fitted &&
+            AppearanceScope.maybeOf(context)?.coverSize ==
+                LibraryCoverSize.extraLarge &&
+            constraints.maxWidth >= MediaQuery.textScalerOf(context).scale(310);
+        return Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: widget.tapKey,
+            onTap: widget.onTap,
+            onHover: (value) => setState(() => hovered = value),
+            borderRadius: BorderRadius.circular(12),
+            hoverColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashFactory: NoSplash.splashFactory,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  widget.title,
-                  maxLines: size.maxHeight >= 170 * scale ? 2 : 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    height: 1.35,
-                  ),
-                ),
-                if (showSubtitle) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Colors.white.withValues(alpha: .75),
-                      fontSize: 11,
+                if (fitted)
+                  Expanded(child: Center(child: poster))
+                else
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: switch (AppearanceScope.maybeOf(context)
+                            ?.coverSize) {
+                          LibraryCoverSize.small => 110,
+                          LibraryCoverSize.medium => 136,
+                          LibraryCoverSize.extraLarge => 280,
+                          _ => 190,
+                        },
+                      ),
+                      child: poster,
                     ),
                   ),
+                SizedBox(height: fitted ? 6 : 10),
+                Tooltip(
+                  message: details,
+                  waitDuration: const Duration(milliseconds: 450),
+                  constraints: const BoxConstraints(maxWidth: 340),
+                  textStyle: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onInverseSurface,
+                    height: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.inverseSurface,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  padding: const EdgeInsets.all(12),
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: hovered
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                SizedBox(height: fitted ? 2 : 4),
+                if (inlineActions)
+                  Row(
+                    children: [
+                      Expanded(child: widget.progress),
+                      const SizedBox(width: 12),
+                      SizedBox(
+                        width: MediaQuery.textScalerOf(context).scale(134),
+                        child: widget.actions,
+                      ),
+                    ],
+                  )
+                else ...[
+                  widget.progress,
+                  SizedBox(height: fitted ? 6 : 10),
+                  widget.actions,
                 ],
               ],
             ),
           ),
-        ],
-      );
-    },
-  );
-
-  Widget _badge(BuildContext context, String label, {bool primary = false}) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: .9),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: primary
-              ? colors.primary.withValues(alpha: .3)
-              : colors.outlineVariant,
-        ),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: primary ? colors.primary : colors.onSurface,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -471,38 +602,63 @@ class CollectionProgress extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(fontSize: 11, height: 1.5),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              flex: 2,
-              child: Text(
-                value,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  height: 1.5,
+        if (usesMobileLayout(context)) ...[
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          Text(
+            value,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: Theme.of(context).colorScheme.primary),
+          ),
+        ] else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 12,
+                    height: 1.5,
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    value,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         const SizedBox(height: 5),
         LinearProgressIndicator(
           value: fraction?.clamp(0.0, 1.0) ?? 0,
-          minHeight: 4,
+          minHeight: 2,
+          color: Theme.of(context).colorScheme.primary.withValues(alpha: .72),
+          backgroundColor: Theme.of(context).colorScheme.onSurface
+              .withValues(alpha: .08),
           borderRadius: BorderRadius.circular(4),
         ),
       ],

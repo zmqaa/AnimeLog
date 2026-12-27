@@ -14,6 +14,7 @@ class MangaIntake {
   Future<MangaLookupResult> lookup(
     String input,
     RequestScope scope, {
+    bool useAi = false,
     void Function(MangaIntakeStage)? onStage,
   }) async {
     final query = input.trim();
@@ -41,6 +42,8 @@ class MangaIntake {
     if (exact.length == 1) {
       recommendation = exact.single;
       reason = '已命中 Bangumi 标题或别名，请确认候选后继续。';
+    } else if (!useAi) {
+      reason = '已找到 Bangumi 候选，请根据封面、作者和简介确认。';
     } else {
       final aiSelection = await _askAiToSelect(query, candidates, scope);
       recommendation = aiSelection.candidate;

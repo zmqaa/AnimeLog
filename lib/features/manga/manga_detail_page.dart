@@ -4,7 +4,7 @@ import '../../core/anime_log_core.dart';
 import '../../core/api/ai_intake.dart';
 import '../../core/api/manga_repository.dart';
 import '../../core/domain/manga_models.dart';
-import '../shared/anime_cover.dart';
+import '../shared/detail_layout.dart';
 import '../shared/app_theme.dart';
 import '../shared/history_time.dart';
 import '../shared/page_state.dart';
@@ -76,9 +76,11 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('取消'),
           ),
-          FilledButton(
+          FilledButton.icon(
+            style: destructiveActionStyle(context),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
+            icon: const Icon(Icons.delete_outline_rounded),
+            label: const Text('删除'),
           ),
         ],
       ),
@@ -148,71 +150,13 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
     ),
   );
 
-  Widget _content(MangaRecord record) => LayoutBuilder(
-    builder: (context, size) {
-      final wide =
-          size.maxWidth >= 1100 &&
-          MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-      final main = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _overview(record, compact: !wide),
-          if (!wide) _coverStats(record),
-          _bodyColumns(record),
-        ],
-      );
-      if (!wide) return main;
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: (size.maxWidth * .25).clamp(260.0, 400.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [_coverPanel(record), _coverStats(record)],
-            ),
-          ),
-          const SizedBox(width: 24),
-          Expanded(child: main),
-        ],
-      );
-    },
-  );
-
-  Widget _coverPanel(MangaRecord record) => Card(
-    child: Column(
-      children: [
-        LayoutBuilder(
-          builder: (context, size) => AnimeCover(
-            title: record.title,
-            url: record.coverUrl,
-            store: widget.covers,
-            width: size.maxWidth,
-            height: size.maxWidth * 1.5,
-            borderRadius: BorderRadius.zero,
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primaryContainer,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Text(
-              record.status.label,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onPrimaryContainer,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ),
-      ],
-    ),
+  Widget _content(MangaRecord record) => DetailLayout(
+    title: record.title,
+    url: record.coverUrl,
+    covers: widget.covers,
+    stats: _coverStats(record),
+    overview: (compact) => _overview(record, compact: compact),
+    sections: _bodyColumns(record),
   );
 
   Widget _coverStats(MangaRecord record) => Card(
@@ -235,14 +179,15 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (compact) ...[
-                AnimeCover(
-                  title: record.title,
-                  url: record.coverUrl,
-                  store: widget.covers,
-                  width: 88,
-                  height: 132,
+                SizedBox(
+                  width: (size.maxWidth * .28).clamp(54.0, 128.0),
+                  child: DetailPoster(
+                    title: record.title,
+                    url: record.coverUrl,
+                    covers: widget.covers,
+                  ),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 14),
               ],
               Expanded(
                 child: Column(
@@ -250,7 +195,9 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                   children: [
                     Text(
                       record.title,
-                      style: Theme.of(context).textTheme.headlineMedium,
+                      style: size.maxWidth < 480
+                          ? Theme.of(context).textTheme.titleLarge
+                          : Theme.of(context).textTheme.headlineMedium,
                     ),
                     if (record.originalTitle != null) ...[
                       const SizedBox(height: 8),
@@ -277,9 +224,10 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                 ),
                 child: const Text('删除记录'),
               ),
-              FilledButton(
+              FilledButton.icon(
                 onPressed: busy ? null : () => _edit(record),
-                child: const Text('编辑记录'),
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('编辑记录'),
               ),
             ],
           );

@@ -11,10 +11,22 @@ enum AppAccent {
   const AppAccent(this.label, this.seed);
 }
 
+enum LibraryCoverSize {
+  small('小'),
+  medium('中'),
+  large('大'),
+  extraLarge('特大');
+
+  final String label;
+  const LibraryCoverSize(this.label);
+}
+
 /// Appearance is local configuration, independent of exported library data.
 class AppAppearance extends ChangeNotifier {
   ThemeMode mode;
   AppAccent accent;
+  LibraryCoverSize coverSize;
+  final Future<void> Function(LibraryCoverSize)? persistCoverSize;
   final Future<void> Function(ThemeMode)? persist;
   final Future<void> Function(AppAccent)? persistAccent;
   bool saving = false;
@@ -23,35 +35,46 @@ class AppAppearance extends ChangeNotifier {
   AppAppearance({
     this.mode = ThemeMode.light,
     this.accent = AppAccent.teal,
+    this.coverSize = LibraryCoverSize.large,
+    this.persistCoverSize,
     this.persist,
     this.persistAccent,
   });
 
-  Future<void> selectAccent(AppAccent value) async {
-    if (saving || value == accent) return;
+  Future<void> selectCoverSize(LibraryCoverSize value) async {
+    if (saving || value == coverSize) return;
+    await _save(() async {
+      await persistCoverSize?.call(value);
+      coverSize = value;
+    });
+  }
+
+  Future<void> _save(Future<void> Function() update) async {
     saving = true;
     notifyListeners();
     try {
-      await persistAccent?.call(value);
-      accent = value;
+      await update();
     } finally {
       saving = false;
       if (!_disposed) notifyListeners();
     }
   }
 
+  Future<void> selectAccent(AppAccent value) async {
+    if (saving || value == accent) return;
+    await _save(() async {
+      await persistAccent?.call(value);
+      accent = value;
+    });
+  }
+
   Future<void> select(ThemeMode value) async {
     if (saving || value == mode) return;
     if (value == ThemeMode.system) throw ArgumentError('只支持浅色和深色');
-    saving = true;
-    notifyListeners();
-    try {
+    await _save(() async {
       await persist?.call(value);
       mode = value;
-    } finally {
-      saving = false;
-      if (!_disposed) notifyListeners();
-    }
+    });
   }
 
   @override

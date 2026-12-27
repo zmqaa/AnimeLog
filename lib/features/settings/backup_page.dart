@@ -3,16 +3,17 @@ import 'package:flutter/material.dart';
 import '../../application/backup_service.dart';
 import '../../core/backup/backup_document.dart';
 import 'backup_controller.dart';
+import 'settings_panel.dart';
 import '../shared/app_theme.dart';
 
-class BackupPage extends StatefulWidget {
+class BackupPanel extends StatefulWidget {
   final BackupService service;
-  const BackupPage({super.key, required this.service});
+  const BackupPanel({super.key, required this.service});
   @override
-  State<BackupPage> createState() => _BackupPageState();
+  State<BackupPanel> createState() => _BackupPanelState();
 }
 
-class _BackupPageState extends State<BackupPage> {
+class _BackupPanelState extends State<BackupPanel> {
   late final c = BackupController(widget.service);
   final previewAnchor = GlobalKey();
   final noticeAnchor = GlobalKey();
@@ -65,6 +66,7 @@ class _BackupPageState extends State<BackupPage> {
             child: const Text('返回预览'),
           ),
           FilledButton(
+            style: replace ? destructiveActionStyle(context) : null,
             onPressed: () => Navigator.pop(context, true),
             child: Text(replace ? '确认替换并恢复' : '确认追加'),
           ),
@@ -127,101 +129,119 @@ class _BackupPageState extends State<BackupPage> {
     listenable: c,
     builder: (context, _) => PopScope(
       canPop: !c.busy,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('备份与迁移')),
-        body: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: ListView(
-                padding: const EdgeInsets.all(24),
-                children: [
-                  const PageHeading(
-                    title: '给收藏留一份备份',
-                    subtitle: '用 JSON 保存完整动漫、漫画、观看历史和备注，也可以搬移到另一台设备。',
-                  ),
-                  SectionCard(
-                    title: '导出收藏',
-
-                    subtitle: '导出全部记录，不受动漫库当前筛选影响。',
-                    children: [
-                      FilledButton(
-                        key: const Key('export-backup'),
-                        onPressed: c.busy ? null : c.exportAll,
-                        child: const Text('导出全部数据'),
-                      ),
-                    ],
-                  ),
-                  SectionCard(
-                    title: '追加到本机',
-
-                    subtitle: '合并两个收藏时使用，已有记录保留。',
-                    children: [
-                      OutlinedButton(
-                        key: const Key('append-backup'),
-                        onPressed: c.busy
-                            ? null
-                            : () => c.pick(ImportMode.append),
-                        child: const Text('追加导入 JSON'),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text('跳过已存在的记录及其历史与备注，同名的独立记录仍分别导入。'),
-                    ],
-                  ),
-                  SectionCard(
-                    title: '完整恢复',
-
-                    subtitle: '使用备份替换本机全部记录，适合恢复或搬家。',
-                    children: [
-                      OutlinedButton(
-                        key: const Key('restore-backup'),
-                        onPressed: c.busy
-                            ? null
-                            : () => c.pick(ImportMode.replace),
-                        child: const Text('从 JSON 完整恢复'),
-                      ),
-                      const SizedBox(height: 12),
-                      const Text('确认前会显示替换范围并自动保存本机快照，取消预览不会更改记录。'),
-                      const SizedBox(height: 12),
-                      TextButton(
-                        key: const Key('safety-snapshots'),
-                        onPressed: c.busy ? null : _snapshots,
-                        child: const Text('恢复前的本机快照'),
-                      ),
-                    ],
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      '支持 AnimeLog v1 和 AnimeTrack v5；单个文件最大 50 MiB。API Key、接口设置、外观和本机缓存不进入备份。',
-                    ),
-                  ),
-                  if (c.busy)
-                    const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: CircularProgressIndicator()),
-                    ),
-                  if (c.error != null)
-                    Padding(
-                      key: noticeAnchor,
-                      padding: const EdgeInsets.only(top: 16),
-                      child: FeedbackPanel(message: c.error!, error: true),
-                    ),
-                  if (c.message != null)
-                    Padding(
-                      key: c.error == null ? noticeAnchor : null,
-                      padding: const EdgeInsets.only(top: 16),
-                      child: FeedbackPanel(message: c.message!),
-                    ),
-                  if (c.prepared != null) _preview(),
-                ],
-              ),
+      child: SettingsPanel(
+        icon: Icons.folder_open_outlined,
+        title: '备份与迁移',
+        subtitle: 'JSON 包含动漫、漫画、历史和备注，不包含 Key、设置或缓存。',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _operation(
+              'export-backup',
+              Icons.file_download_outlined,
+              '导出全部数据',
+              '保存完整收藏，不受当前筛选影响',
+              c.exportAll,
             ),
-          ),
+            const Divider(height: 1),
+            _operation(
+              'append-backup',
+              Icons.playlist_add_rounded,
+              '追加导入 JSON',
+              '保留本机数据，跳过已有记录及其历史和备注',
+              () => c.pick(ImportMode.append),
+            ),
+            const Divider(height: 1),
+            _operation(
+              'restore-backup',
+              Icons.restore_rounded,
+              '从 JSON 完整恢复',
+              '替换全部记录，确认前可预览并自动保存本机快照',
+              () => c.pick(ImportMode.replace),
+            ),
+            const Divider(height: 1),
+            _operation(
+              'safety-snapshots',
+              Icons.history_rounded,
+              '恢复前的本机快照',
+              '选择历史快照，预览可恢复的数据',
+              _snapshots,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '支持 AnimeLog v1 和 AnimeTrack v5 · 单个文件最大 50 MiB',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (c.busy) const LinearProgressIndicator(),
+            if (c.error != null || c.message != null)
+              Padding(
+                key: noticeAnchor,
+                padding: const EdgeInsets.only(top: 16),
+                child: FeedbackPanel(
+                  message: c.error ?? c.message!,
+                  error: c.error != null,
+                ),
+              ),
+            if (c.prepared != null) _preview(),
+          ],
         ),
       ),
     ),
   );
+
+  Widget _operation(
+    String id,
+    IconData icon,
+    String title,
+    String detail,
+    VoidCallback action,
+  ) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final enabled = !c.busy && c.prepared == null;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: Key(id),
+        onTap: enabled ? action : null,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 21,
+                color: enabled ? colors.primary : theme.disabledColor,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: theme.textTheme.titleSmall),
+                    const SizedBox(height: 3),
+                    Text(
+                      detail,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: enabled ? colors.onSurfaceVariant : theme.disabledColor,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _preview() {
     final prepared = c.prepared!;

@@ -1,11 +1,35 @@
 import 'package:flutter/material.dart' show ThemeMode;
 
 import 'app_database.dart';
-import '../../features/shared/app_appearance.dart' show AppAccent;
+import '../../features/shared/app_appearance.dart'
+    show AppAccent, LibraryCoverSize;
 
 class SqliteAppearanceStore {
   final AppDatabase db;
   SqliteAppearanceStore(this.db);
+
+  static const _coverSizeKey = 'appearance_library_cover_size';
+
+  Future<LibraryCoverSize> loadCoverSize() async {
+    final row = await (db.select(
+      db.appSettings,
+    )..where((t) => t.settingKey.equals(_coverSizeKey))).getSingleOrNull();
+    return LibraryCoverSize.values.firstWhere(
+      (size) => size.name == row?.value,
+      orElse: () => LibraryCoverSize.large,
+    );
+  }
+
+  Future<void> saveCoverSize(LibraryCoverSize size) async {
+    await db
+        .into(db.appSettings)
+        .insertOnConflictUpdate(
+          AppSettingsCompanion.insert(
+            settingKey: _coverSizeKey,
+            value: size.name,
+          ),
+        );
+  }
 
   Future<ThemeMode> load() async {
     final row = await (db.select(

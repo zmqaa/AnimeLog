@@ -2,7 +2,7 @@
 
 安装包和完整发布记录见 [GitHub Releases](https://github.com/zmqaa/AnimeLog/releases)。这里按使用场景汇总近期变化。
 
-## 尚未发布
+## [1.0.46](https://github.com/zmqaa/AnimeLog/releases/tag/v1.0.46) · 2026-12-27
 
 - 添加动漫和漫画时可直接查询 Bangumi，无需配置 AI 或填写 API Key。只有主动选择 AI 辅助时才使用相关服务。
 - 窄屏下支持页内连续滑动、页尾跳页和快速返回顶部。动漫库与漫画库每页最多 24 部，时间轴和数据管理每页最多 30 条。
